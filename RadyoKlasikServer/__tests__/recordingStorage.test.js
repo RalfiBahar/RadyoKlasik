@@ -1,8 +1,6 @@
 // Recordings in Cloudflare R2 (infra/R2_RECORDINGS_PLAN.md), tested against
-// MinIO standing in for R2. Start one with:
-//   docker run -d --name rk-test-minio -p 9100:9000 \
-//     -e MINIO_ROOT_USER=rktest -e MINIO_ROOT_PASSWORD=rktest-secret-123 minio/minio server /data
-// (CI starts the same container.) Skipped with a warning if it isn't running.
+// MinIO standing in for R2. Use the "Start MinIO" command in .github/workflows/ci.yml.
+// Without MinIO, only local runs with no explicit endpoint may skip storage.
 const os = require("os");
 const fs = require("fs");
 const path = require("path");
@@ -102,6 +100,7 @@ beforeAll(async () => {
     await s3.send(new CreateBucketCommand({ Bucket: BUCKET }));
     available = true;
   } catch (err) {
+    if (process.env.CI || process.env.TEST_S3_ENDPOINT) throw err;
     console.warn(`[recordingStorage.test] MinIO not reachable at ${ENDPOINT} — skipping (${err.message})`);
   }
   await runMigrations();
@@ -111,7 +110,7 @@ beforeAll(async () => {
 }, 120000);
 
 afterAll(async () => {
-  await Recording.destroy({ where: { id: Array.from({ length: n }, (_, i) => `r2test-${i + 1}`) } });
+  if (n) await Recording.destroy({ where: { id: Array.from({ length: n }, (_, i) => `r2test-${i + 1}`) } });
   fs.rmSync(DATA, { recursive: true, force: true });
   await sequelize.close();
 });
