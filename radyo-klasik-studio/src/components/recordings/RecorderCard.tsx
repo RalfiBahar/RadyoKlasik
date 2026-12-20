@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getRecorder, getScheduleNow, startRecorder, stopRecorder } from "@/lib/api";
 import type { ArtworkItem, RecorderStatus } from "@/lib/types";
 import { formatClock } from "@/lib/format";
@@ -16,8 +16,8 @@ export default function RecorderCard({
   canManageArtwork,
 }: {
   artworks: ArtworkItem[];
-  onArtworksChanged: () => void;
-  onSaved: () => void;
+  onArtworksChanged?: () => void;
+  onSaved?: () => void;
   canManageArtwork: boolean;
 }) {
   const [status, setStatus] = useState<RecorderStatus | null>(null);
@@ -29,21 +29,25 @@ export default function RecorderCard({
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
 
-  // Poll faster while recording; refresh the archive once a save lands.
+  // undefined = no status yet, null = a known empty history. The very first
+  // completed recording must refresh the archive too.
+  const previousSave = useRef<string | null>();
+  useEffect(() => {
+    if (!status) return;
+    const before = previousSave.current;
+    previousSave.current = status.last?.at ?? null;
+    if (before !== undefined && status.last?.ok && status.last.at !== before) onSaved?.();
+  }, [status, onSaved]);
+
   useEffect(() => {
     let active = true;
-    let lastSaved: string | null = null;
     const tick = async () => {
       try {
         const s = await getRecorder();
         if (!active) return;
         setStatus(s);
-        if (s.last?.at && s.last.at !== lastSaved) {
-          if (lastSaved !== null && s.last.ok) onSaved();
-          lastSaved = s.last.at;
-        }
       } catch {
-        // best-effort
+        if (active) setStatus(null);
       }
     };
     tick();
@@ -52,7 +56,7 @@ export default function RecorderCard({
       active = false;
       clearInterval(id);
     };
-  }, [onSaved]);
+  }, []);
 
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1000);
@@ -66,7 +70,7 @@ export default function RecorderCard({
   }, []);
 
   useEffect(() => {
-    if (!artwork && artworks.length) setArtwork(artworks[0].file);
+    if (!artworks.some((a) => a.file === artwork)) setArtwork(artworks[0]?.file ?? null);
   }, [artworks, artwork]);
 
   const recording = !!status?.recording;
@@ -102,12 +106,12 @@ export default function RecorderCard({
           {recording ? (
             <Badge tone="red">● REC {formatClock(elapsed)}</Badge>
           ) : (
-            <Badge>Idle</Badge>
+            <Badge>{status ? "Idle" : "Checking recorder…"}</Badge>
           )}
           <button
             className={recording ? "btn-danger" : "btn-primary"}
             onClick={toggle}
-            disabled={busy}
+            disabled={busy || !status}
           >
             {recording ? "■ Stop & save" : "● Start recording"}
           </button>

@@ -25,6 +25,8 @@ export default function RecordingsPage() {
   const { role } = useAuth();
   const isAdmin = role === "admin";
   const [items, setItems] = useState<RecordingItem[] | null>(null);
+  const latestRequest = useRef(0);
+  const [loading, setLoading] = useState(false);
   const [total, setTotal] = useState(0);
   const [storage, setStorage] = useState<RecordingStorageStats | null>(null);
   const [uploading, setUploading] = useState<string | null>(null);
@@ -42,17 +44,21 @@ export default function RecordingsPage() {
   }, []);
 
   const load = useCallback(
-    async (more = false) => {
+    async (offset = 0) => {
+      const request = ++latestRequest.current;
+      setLoading(true);
       try {
-        const res = await listRecordings({ q: q || undefined, limit: PAGE, offset: more ? items?.length || 0 : 0 });
-        setItems((prev) => (more && prev ? [...prev, ...res.items] : res.items));
+        const res = await listRecordings({ q: q || undefined, limit: PAGE, offset });
+        if (request !== latestRequest.current) return;
+        setItems((prev) => (offset && prev ? [...prev, ...res.items] : res.items));
         setTotal(res.total);
         if (res.storage) setStorage(res.storage);
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Failed to load recordings");
+        if (request === latestRequest.current) setError(err instanceof Error ? err.message : "Failed to load recordings");
+      } finally {
+        if (request === latestRequest.current) setLoading(false);
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [q]
   );
 
@@ -196,7 +202,7 @@ export default function RecordingsPage() {
             </ul>
           )}
           {items && items.length < total && (
-            <button className="btn-ghost w-full" onClick={() => load(true)}>
+            <button className="btn-ghost w-full" disabled={loading} onClick={() => load(items.length)}>
               Load more ({total - items.length} left)
             </button>
           )}
