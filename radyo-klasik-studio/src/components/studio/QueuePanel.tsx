@@ -23,28 +23,25 @@ export default function QueuePanel({
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const duration = items.reduce((sum, item) => sum + (item.track?.duration ?? 0), 0);
 
-  const commitReorder = async (from: number, to: number) => {
-    const next = reorder(items, from, to);
-    const orderedIds = next.map((i) => i.id);
+  const change = async (request: () => Promise<unknown>) => {
+    if (busy) return;
     setBusy(true);
+    setError(null);
     try {
-      await reorderQueue(orderedIds);
-      onChanged?.();
+      await request();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Queue change failed");
     } finally {
       setBusy(false);
+      onChanged?.();
     }
   };
 
-  const remove = async (id: string) => {
-    setBusy(true);
-    try {
-      await removeFromQueue(id);
-      onChanged?.();
-    } finally {
-      setBusy(false);
-    }
-  };
+  const commitReorder = (from: number, to: number) =>
+    change(() => reorderQueue(reorder(items, from, to).map((item) => item.id)));
 
   return (
     <div className="flex h-full flex-col">
@@ -52,14 +49,20 @@ export default function QueuePanel({
         <div className="text-xs font-semibold uppercase text-slate-400">
           Next ({items.length + (autopilot ? autodjItems.length : 0)})
         </div>
-        {busy && <span className="text-xs text-slate-500">Saving…</span>}
+        {busy ? <span className="text-xs text-slate-500">Saving…</span> : duration > 0 && (
+          <span className="text-xs tabular-nums text-slate-400" title="Total track time, excluding AutoDJ and crossfades">
+            Queued · {formatDuration(duration)}
+          </span>
+        )}
       </div>
+      {error && <p role="alert" className="px-3 py-2 text-xs text-red-400">{error}</p>}
       <ul className="flex-1 overflow-y-auto scroll-thin" data-testid="queue-list">
         {items.map((item, idx) => (
           <li
             key={item.id}
-            draggable
+            draggable={!busy}
             onDragStart={() => setDragIndex(idx)}
+            onDragEnd={() => setDragIndex(null)}
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
               e.preventDefault();
@@ -85,9 +88,25 @@ export default function QueuePanel({
               </div>
             </div>
             <SourceBadge item={item} />
+            {items.length > 1 && (
+              <div className="flex">
+                {([-1, 1] as const).map((step) => (
+                  <button
+                    key={step}
+                    disabled={busy || !items[idx + step]}
+                    onClick={() => commitReorder(idx, idx + step)}
+                    aria-label={`Move ${item.track?.title ?? "track"} ${step < 0 ? "up" : "down"}`}
+                    className="min-h-8 min-w-7 rounded hover:bg-white disabled:opacity-30"
+                  >
+                    {step < 0 ? "↑" : "↓"}
+                  </button>
+                ))}
+              </div>
+            )}
             <button
-              className="text-slate-500 hover:text-red-400"
-              onClick={() => remove(item.id)}
+              className="min-h-8 min-w-6 text-slate-500 hover:text-red-400"
+              disabled={busy}
+              onClick={() => change(() => removeFromQueue(item.id))}
               title="Remove"
               aria-label={`Remove ${item.track?.title ?? "track"}`}
             >

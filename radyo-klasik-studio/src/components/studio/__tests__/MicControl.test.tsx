@@ -1,9 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import MicControl from "@/components/studio/MicControl";
 import * as api from "@/lib/api";
 import * as mic from "@/lib/mic";
-import type { StudioState } from "@/lib/types";
+import type { StudioSession, StudioState } from "@/lib/types";
 
 vi.mock("@/lib/api", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@/lib/api")>();
@@ -124,16 +124,64 @@ describe("MicControl — toggling drives session/start + ingest WS", () => {
   });
 
   it("turning the mic OFF stops the session", async () => {
-    render(<MicControl studio={live} token="jwt.tok" onChanged={() => {}} />);
-    fireEvent.click(screen.getByRole("button", { name: /Turn microphone off/ }));
-    await waitFor(() => expect(api.stopStudioSession).toHaveBeenCalledTimes(1));
+    render(<MicControl studio={idle} token="jwt.tok" />);
+    fireEvent.click(screen.getByRole("button", { name: /Turn microphone on/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Turn microphone off/ }));
+    await waitFor(() => expect(api.stopStudioSession).toHaveBeenCalledWith("sess-1"));
+    expect(closeIngest).toHaveBeenCalledOnce();
+    vi.mocked(mic.connectIngest).mock.calls[0][0].onClose?.();
+    expect(api.stopStudioSession).toHaveBeenCalledOnce();
+  });
+
+  it("releases its stream and reservation when leaving the studio", async () => {
+    const { unmount } = render(<MicControl studio={idle} token="jwt.tok" />);
+    fireEvent.click(screen.getByRole("button", { name: /Turn microphone on/ }));
+    await screen.findByRole("button", { name: /Turn microphone off/ });
+    unmount();
+    expect(closeIngest).toHaveBeenCalledOnce();
+    expect(api.stopStudioSession).toHaveBeenCalledWith("sess-1");
+  });
+
+  it("drops late microphone permission without reserving airtime", async () => {
+    let grant!: (stream: MediaStream) => void;
+    vi.mocked(mic.captureMic).mockReturnValueOnce(new Promise((resolve) => { grant = resolve; }));
+    const stop = vi.fn();
+    const { unmount } = render(<MicControl studio={idle} token="jwt.tok" />);
+    fireEvent.click(screen.getByRole("button", { name: /Turn microphone on/ }));
+    unmount();
+    await act(async () => grant({ getTracks: () => [{ stop }] } as unknown as MediaStream));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(api.startStudioSession).not.toHaveBeenCalled();
+  });
+
+  it("cancels a pending reservation if the DJ navigates away", async () => {
+    let finish!: (session: StudioSession) => void;
+    vi.mocked(api.startStudioSession).mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }));
+    const stop = vi.fn();
+    vi.mocked(mic.captureMic).mockResolvedValueOnce({ getTracks: () => [{ stop }] } as unknown as MediaStream);
+    const { unmount } = render(<MicControl studio={idle} token="jwt.tok" />);
+    fireEvent.click(screen.getByRole("button", { name: /Turn microphone on/ }));
+    await waitFor(() => expect(api.startStudioSession).toHaveBeenCalledOnce());
+    unmount();
+    expect(stop).toHaveBeenCalledOnce();
+    await act(async () => finish({ sessionId: "late" } as StudioSession));
+    expect(api.stopStudioSession).toHaveBeenCalledWith("late");
+    expect(mic.connectIngest).not.toHaveBeenCalled();
+  });
+
+  it("leaves another DJ's session alone", () => {
+    const { unmount } = render(<MicControl studio={live} token="jwt.tok" />);
+    expect(screen.getByRole("button", { name: "End remote live session" })).toBeDisabled();
+    expect(screen.getByRole("switch", { name: "Autofeed" })).toBeDisabled();
+    unmount();
+    expect(api.stopStudioSession).not.toHaveBeenCalled();
   });
 
   it("Autofeed toggle switches to full live takeover when on air", async () => {
-    render(<MicControl studio={live} token="jwt.tok" onChanged={() => {}} />);
+    render(<MicControl studio={live} token="jwt.tok" canOverride />);
     // voiceover -> live (Autofeed OFF = full takeover)
     fireEvent.click(screen.getByRole("switch", { name: "Autofeed" }));
-    await waitFor(() => expect(api.setStudioMode).toHaveBeenCalledWith("live"));
+    await waitFor(() => expect(api.setStudioMode).toHaveBeenCalledWith("live", "sess-1"));
   });
 
   it("shows the mic level meter from studio:state levels", () => {

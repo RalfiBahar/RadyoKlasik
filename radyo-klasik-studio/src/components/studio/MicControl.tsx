@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   setStudioMode,
   startStudioSession,
@@ -10,23 +10,28 @@ import { captureMic, connectIngest, type IngestControl } from "@/lib/mic";
 import type { LiveAccess, StudioMode, StudioState } from "@/lib/types";
 import { Toggle } from "./TransportControls";
 
-// Mic on/off + mode (Autofeed) + gain/duck. Turning the mic ON reserves a live
-// session (POST /api/v1/studio/session/start), captures the mic and bridges it
-// over /ws/ingest (Phase 4). Autofeed ON = voice-over (music ducks under the
+// Turning the mic on captures audio, reserves a live session, then streams
+// over /ws/ingest. Autofeed ON = voice-over (music ducks under the
 // mic); Autofeed OFF = full live takeover (music cut).
 export default function MicControl({
   studio,
   token,
   access,
   onChanged,
+  canOverride = false,
+  onMicActive,
 }: {
   studio: StudioState | null;
   token: string | null;
   // Phase 7: whether this user may go live now (schedule / guest window).
   access?: LiveAccess | null;
   onChanged?: () => void;
+  canOverride?: boolean;
+  onMicActive?: (open: boolean) => void;
 }) {
-  const active = !!studio && studio.state !== "idle";
+  const [localId, setLocalId] = useState<string | null>(null);
+  const active = !!localId || (!!studio && studio.state !== "idle");
+  const remote = active && !localId;
   // The schedule (or an expired guest window) doesn't allow going live now.
   const blocked = !active && access ? !access.allowed : false;
   const [mode, setMode] = useState<StudioMode>(studio?.mode ?? "voiceover");
@@ -37,8 +42,38 @@ export default function MicControl({
   // Local pre-air phase: asking the browser for the mic, then reserving the
   // session. Shown in the status line so a pending permission prompt is obvious.
   const [phase, setPhase] = useState<"idle" | "permission" | "connecting">("idle");
-  const ingestRef = useRef<IngestControl | null>(null);
-  const stoppingRef = useRef(false);
+  const mounted = useRef(false);
+  const pendingStream = useRef<MediaStream | null>(null);
+  const connection = useRef<{ id: string; ingest: IngestControl } | null>(null);
+  const adjusted = useRef({ gain: false, duck: false });
+
+  // Clear ownership first so late close/error events can't stop a new session.
+  const release = useCallback(() => {
+    const current = connection.current;
+    connection.current = null;
+    current?.ingest.close();
+    pendingStream.current?.getTracks().forEach((track) => track.stop());
+    pendingStream.current = null;
+    if (mounted.current) setLocalId(null);
+    onMicActive?.(false);
+    return current?.id;
+  }, [onMicActive]);
+
+  useEffect(() => {
+    mounted.current = true;
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!connection.current) return;
+      event.preventDefault();
+      event.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      mounted.current = false;
+      window.removeEventListener("beforeunload", warn);
+      const id = release();
+      if (id) void stopStudioSession(id).catch(() => {}); // WS disconnect also triggers failback
+    };
+  }, [release]);
 
   // Keep the local mode mirror in sync with server-pushed studio:state.
   useEffect(() => {
@@ -47,11 +82,8 @@ export default function MicControl({
 
   // If the session ends server-side (e.g. failback), tear down the local mic.
   useEffect(() => {
-    if (!active && ingestRef.current) {
-      ingestRef.current.close();
-      ingestRef.current = null;
-    }
-  }, [active]);
+    if (connection.current && studio && studio.sessionId !== connection.current.id) release();
+  }, [studio, release]);
 
   const startMic = async () => {
     if (!token) {
@@ -60,12 +92,12 @@ export default function MicControl({
     }
     setBusy(true);
     setError(null);
-    let sessionReserved = false;
-    let stream: MediaStream | null = null;
+    let sessionId: string | undefined;
     try {
       // Ask for the mic BEFORE reserving the live session, so a pending or
       // denied permission prompt never leaves the station half-live.
       setPhase("permission");
+      let stream: MediaStream;
       try {
         stream = await captureMic();
       } catch (err) {
@@ -80,45 +112,55 @@ export default function MicControl({
                 : "Could not open the microphone"
         );
       }
+      if (!mounted.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      pendingStream.current = stream;
       setPhase("connecting");
       const session = await startStudioSession({ mode });
-      sessionReserved = true;
-      ingestRef.current = connectIngest({
+      sessionId = session.sessionId;
+      if (!mounted.current) {
+        await stopStudioSession(sessionId).catch(() => {});
+        return;
+      }
+      const gain = !adjusted.current.gain && typeof session.prefs?.micGain === "number"
+        ? session.prefs.micGain : micGain;
+      const duck = !adjusted.current.duck && typeof session.prefs?.duckLevel === "number"
+        ? session.prefs.duckLevel : duckLevel;
+      setMicGain(gain);
+      setDuckLevel(duck);
+      const disconnected = (message: string) => {
+        if (connection.current?.id !== session.sessionId) return;
+        setError(message);
+        void stopMic({ preserveError: true });
+      };
+      const ingest = connectIngest({
         token,
         sessionId: session.sessionId,
         stream,
         onOpen: () => {
-          ingestRef.current?.sendControl({ mode, micGain, duckLevel });
+          ingest.sendControl({ mode, micGain: gain, duckLevel: duck });
         },
-        onClose: () => {
-          if (!stoppingRef.current) {
-            setError("Ingest connection closed");
-            void stopMic({ preserveError: true });
-          }
-        },
-        onError: () => {
-          if (!stoppingRef.current) {
-            setError("Ingest connection error");
-            void stopMic({ preserveError: true });
-          }
-        },
+        onClose: () => disconnected("Ingest connection closed"),
+        onError: () => disconnected("Ingest connection error"),
       });
+      connection.current = { id: sessionId, ingest };
+      pendingStream.current = null;
+      setLocalId(sessionId);
+      onMicActive?.(true);
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to go live");
-      stoppingRef.current = true;
-      if (ingestRef.current) ingestRef.current.close();
-      else stream?.getTracks().forEach((t) => t.stop());
-      ingestRef.current = null;
-      if (sessionReserved) {
+      release();
+      if (sessionId) {
         try {
-          await stopStudioSession();
+          await stopStudioSession(sessionId);
           onChanged?.();
         } catch {
           // Best-effort cleanup; surface the original startup failure.
         }
       }
-      stoppingRef.current = false;
     } finally {
       setPhase("idle");
       setBusy(false);
@@ -128,45 +170,48 @@ export default function MicControl({
   const stopMic = async ({ preserveError = false }: { preserveError?: boolean } = {}) => {
     setBusy(true);
     if (!preserveError) setError(null);
-    stoppingRef.current = true;
+    const id = release() ?? studio?.sessionId;
     try {
-      ingestRef.current?.close();
-      ingestRef.current = null;
-      await stopStudioSession();
+      if (id) await stopStudioSession(id);
       onChanged?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to stop");
     } finally {
-      stoppingRef.current = false;
       setBusy(false);
     }
   };
 
-  const toggleMic = () => (active ? stopMic() : startMic());
+  const toggleMic = () => {
+    if (remote && !window.confirm(`End ${studio?.dj || "another DJ"}’s live session?`)) return;
+    return active ? stopMic() : startMic();
+  };
 
   // Autofeed ON = voice-over (music keeps playing, ducked); OFF = full takeover.
   const autofeedOn = mode === "voiceover";
   const toggleAutofeed = async () => {
     const next: StudioMode = autofeedOn ? "live" : "voiceover";
     setMode(next);
-    if (active) {
+    const id = localId || studio?.sessionId;
+    if (id) {
       try {
-        await setStudioMode(next);
-        ingestRef.current?.sendControl({ mode: next });
+        await setStudioMode(next, id);
         onChanged?.();
       } catch (err) {
+        setMode(mode);
         setError(err instanceof Error ? err.message : "Mode switch failed");
       }
     }
   };
 
   const onMicGain = (v: number) => {
+    adjusted.current.gain = true;
     setMicGain(v);
-    ingestRef.current?.sendControl({ micGain: v });
+    connection.current?.ingest.sendControl({ micGain: v });
   };
   const onDuck = (v: number) => {
+    adjusted.current.duck = true;
     setDuckLevel(v);
-    ingestRef.current?.sendControl({ duckLevel: v });
+    connection.current?.ingest.sendControl({ duckLevel: v });
   };
 
   const micLevel = studio?.levels?.mic ?? 0;
@@ -177,7 +222,9 @@ export default function MicControl({
         <div>
           <div className="text-sm font-semibold text-slate-100">Microphone</div>
           <div className="text-xs text-slate-500">
-            {phase === "permission"
+            {remote
+              ? `${studio?.dj || "Another DJ"} · ${studio?.onAir ? "on air" : "connecting"}`
+              : phase === "permission"
               ? "Waiting for microphone permission…"
               : active
                 ? studio?.onAir
@@ -190,9 +237,9 @@ export default function MicControl({
         </div>
         <button
           onClick={toggleMic}
-          disabled={busy || blocked}
+          disabled={busy || blocked || (remote && !canOverride)}
           title={blocked ? access?.reason ?? undefined : undefined}
-          aria-label={active ? "Turn microphone off" : "Turn microphone on"}
+          aria-label={remote ? "End remote live session" : active ? "Turn microphone off" : "Turn microphone on"}
           aria-pressed={active}
           className={`flex h-14 w-14 items-center justify-center rounded-full text-2xl transition-colors ${
             active ? "bg-red-600 text-white" : "bg-ink-700 text-slate-300 hover:bg-ink-600"
@@ -217,20 +264,22 @@ export default function MicControl({
         </div>
       </div>
 
-      <div className="flex items-center justify-between">
-        <Toggle label="Autofeed" on={autofeedOn} onClick={toggleAutofeed} disabled={busy} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <Toggle label="Autofeed" on={autofeedOn} onClick={toggleAutofeed} disabled={busy || (remote && !canOverride)} />
         <span className="text-xs text-slate-500">
           {autofeedOn ? "Voice-over (music ducks)" : "Live takeover (music off)"}
         </span>
       </div>
 
-      <Slider label="Mic gain" value={micGain} min={0} max={4} step={0.1} onChange={onMicGain} />
-      <Slider label="Duck level" value={duckLevel} min={0} max={1} step={0.05} onChange={onDuck} />
+      {!remote && <>
+        <Slider label="Mic gain" value={micGain} min={0} max={4} step={0.1} onChange={onMicGain} />
+        <Slider label="Duck level" value={duckLevel} min={0} max={1} step={0.05} onChange={onDuck} />
+      </>}
 
       {blocked && access?.reason && (
         <p className="text-xs text-amber-400/90">{access.reason}</p>
       )}
-      {error && <p className="text-sm text-red-400">{error}</p>}
+      {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     </div>
   );
 }

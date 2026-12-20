@@ -166,7 +166,9 @@ describe("guest invites", () => {
       { accessUntil: new Date(now - 1000) },
       { where: { id: res.body.user.id } }
     );
-    expect((await request(app).get("/api/v1/studio/session").set("Authorization", guest)).status).toBe(403);
+    const revoked = await request(app).get("/api/v1/studio/session").set("Authorization", guest);
+    expect(revoked.status).toBe(403);
+    expect(revoked.body.code).toBe("SESSION_REVOKED");
   });
 });
 

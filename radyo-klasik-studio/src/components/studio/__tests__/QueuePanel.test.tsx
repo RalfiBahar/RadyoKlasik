@@ -62,6 +62,24 @@ describe("QueuePanel — drag reorder & remove call the Phase 3 API", () => {
     expect(api.reorderQueue).toHaveBeenCalledWith(["b", "c", "a"]);
   });
 
+  it("shows the requested duration and moves a track without dragging", async () => {
+    const items = [item("a", "Alpha"), item("b", "Beta")];
+    render(<QueuePanel items={items} onChanged={() => {}} />);
+    expect(screen.getByText("Queued · 3:20")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Move Alpha up" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Move Beta up" }));
+    await waitFor(() => expect(api.reorderQueue).toHaveBeenCalledWith(["b", "a"]));
+  });
+
+  it("reports a failed edit and fetches the latest queue", async () => {
+    vi.mocked(api.removeFromQueue).mockRejectedValueOnce(new Error("Queue has changed"));
+    const refresh = vi.fn();
+    render(<QueuePanel items={[item("a", "Alpha")]} onChanged={refresh} />);
+    fireEvent.click(screen.getByRole("button", { name: "Remove Alpha" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Queue has changed");
+    expect(refresh).toHaveBeenCalledOnce();
+  });
+
   it("removing an item calls removeFromQueue with its id", async () => {
     const items = [item("a", "Alpha"), item("b", "Beta")];
     render(<QueuePanel items={items} onChanged={() => {}} />);

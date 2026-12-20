@@ -23,6 +23,7 @@ export default function LibraryBrowser({
   const [type, setType] = useState<TypeFilter>("all");
   const [search, setSearch] = useState("");
   const [tracks, setTracks] = useState<Track[]>([]);
+  const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const debounced = useDebouncedValue(search, 300);
 
@@ -39,9 +40,13 @@ export default function LibraryBrowser({
           },
           signal
         );
+        if (signal?.aborted) return;
         setTracks(res.items);
-      } catch {
-        // best-effort
+        setError(null);
+      } catch (err) {
+        if (signal?.aborted) return;
+        setTracks([]);
+        setError(err instanceof Error ? err.message : "Could not load the library");
       }
     },
     [type, debounced]
@@ -55,11 +60,12 @@ export default function LibraryBrowser({
 
   const enqueue = async (track: Track, playNext: boolean) => {
     setBusyId(track.id);
+    setError(null);
     try {
       await addToQueue(playNext ? { trackId: track.id, position: 0 } : { trackId: track.id });
       onQueued?.();
-    } catch {
-      // best-effort
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add track to queue");
     } finally {
       setBusyId(null);
     }
@@ -69,7 +75,7 @@ export default function LibraryBrowser({
     <div className="flex h-full flex-col">
       <div className="border-b border-ink-700 p-3">
         <div className="mb-2 text-xs font-semibold uppercase text-slate-400">
-          Stations library
+          Station library
         </div>
         <input
           className="input"
@@ -78,7 +84,7 @@ export default function LibraryBrowser({
           placeholder="Search…"
           aria-label="Search studio library"
         />
-        <div className="mt-2 flex gap-1">
+        <div className="mt-2 flex flex-wrap gap-1">
           {TABS.map((t) => (
             <button
               key={t.key}
@@ -95,6 +101,7 @@ export default function LibraryBrowser({
         </div>
       </div>
 
+      {error && <p role="alert" className="px-3 py-2 text-xs text-red-400">{error}</p>}
       <ul className="flex-1 overflow-y-auto scroll-thin">
         {tracks.map((t) => (
           <li

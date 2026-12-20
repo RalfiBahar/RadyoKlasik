@@ -136,6 +136,10 @@ function isValidSession(sessionId) {
   return isActive() && session.id === sessionId;
 }
 
+function canControl(user) {
+  return user.role === "admin" || (isActive() && !!user.id && session.userId === user.id);
+}
+
 function getState() {
   return {
     onAir,
@@ -197,13 +201,15 @@ async function start({
     err.code = "INVALID_MODE";
     throw err;
   }
+  const prefs = await loadPrefs(userId);
+  // Reserve synchronously after the preference lookup. Another DJ may have
+  // acquired the studio while the database query was in flight.
   if (isActive()) {
     const err = new Error("a live session is already active");
     err.code = "SESSION_ACTIVE";
     throw err;
   }
 
-  const prefs = await loadPrefs(userId);
   const next = transition(STATES.IDLE, { type: "start", mode });
   if (!next) {
     const err = new Error("cannot start from current state");
@@ -497,6 +503,7 @@ module.exports = {
   isActive,
   isOnAir,
   isValidSession,
+  canControl,
   // test seam
   _finalizeIdle: finalizeIdle,
 };

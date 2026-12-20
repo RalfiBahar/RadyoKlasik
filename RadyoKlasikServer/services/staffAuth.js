@@ -87,9 +87,9 @@ async function verifyStaffToken(token, roles = STAFF_ROLES) {
   if (payload.sub && payload.sub !== ENV_ADMIN_ID) {
     const { User } = require("../models");
     const row = await User.findByPk(payload.sub);
-    if (!row || !row.active) throw httpError(403, "Account is disabled");
+    if (!row || !row.active) throw httpError(403, "Account is disabled", "SESSION_REVOKED");
     if (row.role === "guest" && !withinWindow(row)) {
-      throw httpError(403, "Guest access window has ended");
+      throw httpError(403, "Guest access window is not active", "SESSION_REVOKED");
     }
     user = { id: row.id, role: row.role, name: displayName(row) };
   }
@@ -99,9 +99,10 @@ async function verifyStaffToken(token, roles = STAFF_ROLES) {
   return user;
 }
 
-function httpError(status, message) {
+function httpError(status, message, code) {
   const err = new Error(message);
   err.status = status;
+  if (code) err.code = code;
   return err;
 }
 
@@ -118,7 +119,7 @@ function staffRequired(...roles) {
       next();
     } catch (err) {
       if (!err.status) logger.error("staffRequired failed", { error: String(err) });
-      res.status(err.status || 500).json({ error: err.message });
+      res.status(err.status || 500).json({ error: err.message, code: err.status ? err.code : undefined });
     }
   };
 }

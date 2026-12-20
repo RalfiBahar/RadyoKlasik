@@ -1,50 +1,45 @@
-# Radyo Klasik Studio (Phase 5)
+# Radyo Klasik Studio
 
-The self-hosted **DJ host dashboard / operator panel** for Radyo Klasik — a
-Next.js 14 (App Router) + TypeScript + Tailwind app that reproduces the RadioJar
-operator experience: **General Dashboard**, **Media Library / Upload**, and the
-**Virtual Studio** (live mic-over-music broadcasting), plus Analytics and
-Scheduling shells.
+The Next.js station panel lives at `/panel`. It is separate from the public listener website. Caddy serves the panel and API on one host. Staff sign in at `/panel/login` with a username and password. The API issues a staff token through `POST /auth/studio_login` and checks roles on operator requests. Admins can create DJ accounts and time-limited guest links in DJ Management.
 
-It is a separate app from the public listener frontend (`radyo-klasik-web`) to
-keep the listener bundle small and isolate operator auth.
+## Running locally
 
-## Architecture
+With `../infra/.env` configured, start the local stack and add the panel service. The commands below leave the local API and Icecast ports available for development.
 
-- **REST + media + auth** are proxied through Next rewrites (`next.config.mjs`)
-  to the control-plane API (`RadyoKlasikServer`), so the browser is same-origin
-  (no CORS). Configure the target with `STUDIO_API_URL`.
-- **WebSockets** (`/ws/studio`, `/ws/ingest`) connect directly to the API via
-  `NEXT_PUBLIC_WS_URL` (WS upgrades aren't proxied by Next rewrites).
-- **Auth**: `POST /auth/generate_token { shared_secret }` → JWT (stored in
-  `localStorage`). The backend JWT has no role claim yet (Phase 7), so the chosen
-  role (admin/dj/guest) is stored client-side and enforced by route guards
-  (`src/lib/permissions.ts`).
-
-## Backing APIs by page
-
-| Page          | APIs                                                                 |
-| ------------- | ------------------------------------------------------------------- |
-| Dashboard     | `GET /api/v1/playout/status`, `GET /playout/nowplaying`             |
-| Media Library | `GET/POST/PATCH/DELETE /api/v1/library/tracks`, `/bulk`, waveform   |
-| Virtual Studio| `/api/v1/queue*`, `/api/v1/playout/{skip,autopilot}`, `/api/v1/studio/session*`, `/ws/studio`, `/ws/ingest` |
-| Analytics     | Phase 6 (UI shell only)                                             |
-| Scheduling/DJs| Phase 7 (UI shells only)                                            |
-
-## Develop
-
-```bash
-cp .env.example .env.local            # edit STUDIO_API_URL / NEXT_PUBLIC_WS_URL
-npm install
-npm run dev                            # http://localhost:3001
+```sh
+cd ../infra
+docker compose up -d postgres icecast liquidsoap api
+docker compose -f docker-compose.yml -f docker-compose.prod.yml up -d --build --no-deps studio
+docker compose up -d caddy
 ```
 
-Requires the backend stack running (`cd ../infra && docker compose up`). Log in
-with the dev shared secret `dev-shared`.
+Open [the panel](http://api.localhost/panel). The bootstrap admin uses `ADMIN_USERNAME` and `ADMIN_PASSWORD` from the API environment. See [operations](../infra/OPERATIONS.md) for server deployment.
 
-## Test
+For a local Next.js development server, copy `.env.example` to `.env.local` if the file does not already exist. In this directory run `npm ci` and `npm run dev`, then open [the development panel](http://localhost:3001/panel). REST and media requests use `STUDIO_API_URL`. The browser connects to `/ws/studio` and `/ws/ingest` through `NEXT_PUBLIC_WS_URL` or the page host.
 
-```bash
-npm test          # vitest (unit + component)
-npm run build     # production build / typecheck
-```
+## Broadcasting
+
+- **Autoplay** controls the station's automated rotation. **Autofeed** selects how the microphone mixes with music. On gives voice-over with ducking. Off gives a full takeover when the mic connects.
+- **Deck Out** monitors the current library file. **Listen** plays the buffered public broadcast including the microphone. Use headphones.
+- **Queued** shows the combined track duration of manual requests. AutoDJ suggestions and crossfades are excluded. Drag a request or use its up and down buttons.
+- **Recorder** opens the shared recording controls inside Virtual Studio. Closing the dialog keeps the recorder running and the timer visible. Use **Stop & save** to finish. The saved show appears in Recordings.
+- Leaving Virtual Studio releases that tab's microphone. The panel asks before navigating away from an open mic using the section menu or Sign out. Another DJ can observe the live state. An admin can end a remote session.
+
+## Verification checklist
+
+Run `npm test`, `npm run lint` and `npm run build`. For the following checks, use an isolated stack with disposable media, an empty push-token database and no public stream routing.
+
+| Section | Check |
+| --- | --- |
+| Dashboard | Compare now-playing, recent tracks and stream address with the API and Icecast. |
+| Virtual Studio | Queue, play next, reorder, remove, skip, toggle AutoDJ, listen on all three qualities and test Deck Out. Exercise both mic modes, recording, navigation and disconnect recovery. |
+| Media Library | Upload and preview a test file. Change its tags and cover, search and filter, then bulk-edit and delete test tracks. |
+| Playlists | Create, rename, add tracks, reorder, remove and delete. |
+| Recordings | Record a known signal. Check the start and end in the saved audio, preview, edit, replace the file, search and delete. Check paging with more than 25 items. |
+| Listener chat | Send a reply, confirm it appears in the studio, moderate a message and clear the test chat. |
+| Announcements | Publish and remove the test banner. Verify the push form and delivery history with zero devices. |
+| Analytics | Switch periods, inspect the hourly table and open listener, track and monthly CSV exports. |
+| Scheduling | Create a show slot, move it, change its duration, remove it and save automation settings. Check read-only DJ access. |
+| DJ Management | Create, edit, disable and delete a test account. Assign a host to a show. Open and revoke a guest invite in a separate browser profile. |
+
+For release testing, repeat microphone checks on actual DJ hardware and Safari, use a dedicated test device for push delivery and verify playback and seeking on a staging R2 bucket. The CI storage tests use MinIO. See the [rollout plan](../infra/DEPLOY_PLAN.md) for staging and rollback drills.

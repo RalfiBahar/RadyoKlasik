@@ -85,6 +85,23 @@ describe("api client", () => {
     expect(opts.headers.Authorization).toBeUndefined();
   });
 
+  it("keeps the session for a role denial but clears revoked access", async () => {
+    vi.stubGlobal("fetch", mockFetchOnce({ error: "Not allowed for your role" }, { status: 403 }));
+    await expect(listTracks()).rejects.toMatchObject({ status: 403 });
+    expect(getToken()).toBe("tok.tok.tok");
+    vi.stubGlobal("fetch", mockFetchOnce({ code: "SESSION_REVOKED" }, { status: 403 }));
+    await expect(listTracks()).rejects.toMatchObject({ status: 403 });
+    expect(getToken()).toBeNull();
+  });
+
+  it("ignores a late 401 from an earlier login", async () => {
+    vi.stubGlobal("fetch", mockFetchOnce({}, { status: 401 }));
+    const oldRequest = listTracks();
+    setToken("replacement");
+    await expect(oldRequest).rejects.toMatchObject({ status: 401 });
+    expect(getToken()).toBe("replacement");
+  });
+
   it("clears auth and throws ApiError on 401", async () => {
     const fetchMock = mockFetchOnce({ message: "Token is missing!" }, { status: 401 });
     vi.stubGlobal("fetch", fetchMock);

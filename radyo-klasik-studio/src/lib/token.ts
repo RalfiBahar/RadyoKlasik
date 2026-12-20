@@ -5,6 +5,7 @@ import type { Role } from "./types";
 // from the token itself (the server enforces it on every request).
 
 const TOKEN_KEY = "rk_studio_token";
+export const AUTH_CLEARED = "rk:auth-cleared";
 
 const isBrowser = typeof window !== "undefined";
 
@@ -23,14 +24,16 @@ export function clearAuth(): void {
   window.localStorage.removeItem(TOKEN_KEY);
   // Pre-Phase-7 builds stored a client-picked role; drop it.
   window.localStorage.removeItem("rk_studio_role");
+  window.dispatchEvent(new Event(AUTH_CLEARED));
 }
 
 // Decode a JWT payload without verifying (display/expiry hints only).
 export function decodeJwt(token: string): Record<string, unknown> | null {
   try {
     const payload = token.split(".")[1];
-    const json = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
-    return JSON.parse(json);
+    const binary = atob(payload.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    return JSON.parse(new TextDecoder().decode(bytes));
   } catch {
     return null;
   }

@@ -67,8 +67,8 @@ export default function StudioPlayer({
 
   return (
     <div className="card">
-      <div className="flex items-start gap-4">
-        <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-ink-700 text-4xl text-slate-500">
+      <div className="flex items-start gap-2 sm:gap-4">
+        <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-ink-700 text-3xl text-slate-500 sm:h-24 sm:w-24 sm:text-4xl">
           {nowPlaying?.thumb ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img src={nowPlaying.thumb} alt="" className="h-full w-full object-cover" />

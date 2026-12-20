@@ -50,9 +50,25 @@ exports.start = async (req, res) => {
   }
 };
 
+// Ignore late cleanup from an earlier tab, even when the same DJ has gone
+// live again. Admins can still end an active session from another device.
+function allowControl(req, res) {
+  const sessionId = req.body?.sessionId;
+  if (sessionId && !liveSession.isValidSession(sessionId)) {
+    res.status(409).json({ error: "The live session has changed" });
+    return false;
+  }
+  if (liveSession.isActive() && !liveSession.canControl(req.user)) {
+    res.status(403).json({ error: "Another DJ controls this microphone" });
+    return false;
+  }
+  return true;
+}
+
 // POST /api/v1/studio/session/stop
 exports.stop = async (req, res) => {
   try {
+    if (!allowControl(req, res)) return;
     const state = await liveSession.stop();
     return res.json(state);
   } catch (err) {
@@ -64,6 +80,7 @@ exports.stop = async (req, res) => {
 // POST /api/v1/studio/session/mode { mode }
 exports.mode = async (req, res) => {
   try {
+    if (!allowControl(req, res)) return;
     const { mode } = req.body || {};
     const state = await liveSession.setMode(mode);
     return res.json(state);

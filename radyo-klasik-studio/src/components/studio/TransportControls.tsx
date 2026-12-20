@@ -7,38 +7,34 @@ import { setAutopilot, skipTrack } from "@/lib/api";
 // POST /api/v1/playout/skip and /api/v1/playout/autopilot (Phase 3).
 export default function TransportControls({
   autopilot,
+  canSetAutopilot,
   onChanged,
 }: {
   autopilot: boolean;
+  canSetAutopilot: boolean;
   onChanged?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const onSkip = async () => {
+  const run = async (action: () => Promise<unknown>) => {
     setBusy(true);
+    setError(null);
     try {
-      await skipTrack();
+      await action();
       onChanged?.();
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const onToggleAutopilot = async () => {
-    setBusy(true);
-    try {
-      await setAutopilot(!autopilot);
-      onChanged?.();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Playback control failed");
     } finally {
       setBusy(false);
     }
   };
 
   return (
-    <div className="flex items-center gap-3">
+    <div className="flex flex-wrap items-center gap-3">
       <button
         className="btn-ghost"
-        onClick={onSkip}
+        onClick={() => run(skipTrack)}
         disabled={busy}
         aria-label="Skip current track"
         title="Skip"
@@ -48,9 +44,10 @@ export default function TransportControls({
       <Toggle
         label="Autoplay"
         on={autopilot}
-        onClick={onToggleAutopilot}
-        disabled={busy}
+        onClick={() => run(() => setAutopilot(!autopilot))}
+        disabled={busy || !canSetAutopilot}
       />
+      {error && <p role="alert" className="basis-full text-xs text-red-400">{error}</p>}
     </div>
   );
 }

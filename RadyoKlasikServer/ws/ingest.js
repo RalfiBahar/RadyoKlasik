@@ -67,11 +67,11 @@ function init(server, { path = "/ws/ingest" } = {}) {
 async function authorize(token, sessionId) {
   if (!token || !sessionId) return false;
   try {
-    await verifyStaffToken(token);
+    const user = await verifyStaffToken(token);
+    return liveSession.isValidSession(sessionId) && liveSession.canControl(user);
   } catch (_) {
     return false;
   }
-  return liveSession.isValidSession(sessionId);
 }
 
 function spawnEncoder() {
@@ -133,6 +133,11 @@ function handleConnection(ws) {
   });
 
   ws.on("message", async (data, isBinary) => {
+    if (!liveSession.isValidSession(sessionId)) {
+      ws.close(1000, "session ended");
+      teardown();
+      return;
+    }
     if (isBinary) {
       if (ffmpeg && ffmpeg.stdin.writable) {
         ffmpeg.stdin.write(data);

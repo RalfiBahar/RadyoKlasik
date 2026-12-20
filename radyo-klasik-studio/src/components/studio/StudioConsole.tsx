@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
+import { MicActivity } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth";
 import { useStudioRealtime } from "@/lib/useStudio";
 import { formatClock } from "@/lib/format";
@@ -13,14 +14,17 @@ import MicControl from "./MicControl";
 import LibraryBrowser from "./LibraryBrowser";
 import QueuePanel from "./QueuePanel";
 import ChatFeed from "@/components/chat/ChatFeed";
+import StudioRecorder from "./StudioRecorder";
 
 export default function StudioConsole() {
   const { token, role, name } = useAuth();
+  const setMicOpen = useContext(MicActivity);
   // Guests don't moderate the listener chat.
   const canChat = role === "admin" || role === "dj";
   const [rightTab, setRightTab] = useState<"next" | "chat">("next");
   const {
     queue,
+    recorder,
     studio,
     status,
     connected,
@@ -82,8 +86,8 @@ export default function StudioConsole() {
   return (
     <div className="flex h-full flex-col">
       {/* Top bar */}
-      <header className="flex items-center justify-between gap-4 border-b border-ink-700 bg-ink-800 px-4 py-2">
-        <div className="flex items-center gap-3">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-700 bg-ink-800 px-3 py-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
           <span
             className={`flex items-center gap-2 rounded px-2 py-1 text-xs font-bold ${airClass}`}
             data-testid="air-state"
@@ -115,22 +119,25 @@ export default function StudioConsole() {
           )}
         </div>
 
-        <div className="flex items-center gap-4">
-          <Badge tone={connected ? "green" : "neutral"}>
-            {connected ? "Connected" : "Reconnecting…"}
-          </Badge>
+        <div className="flex items-center gap-2">
+          {(role === "admin" || role === "dj") && <StudioRecorder status={recorder} />}
+          <span className={connected ? "hidden sm:inline-flex" : "inline-flex"}>
+            <Badge tone={connected ? "green" : "neutral"}>
+              {connected ? "Connected" : "Reconnecting…"}
+            </Badge>
+          </span>
         </div>
       </header>
 
       {/* Three-column body */}
-      <div className="flex min-h-0 flex-1">
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         {/* Left: library browser */}
-        <aside className="w-72 shrink-0 border-r border-ink-700 bg-ink-800/40">
+        <aside className="h-96 shrink-0 border-r border-ink-700 bg-ink-800/40 lg:h-auto lg:w-72">
           <LibraryBrowser onQueued={onQueueChanged} />
         </aside>
 
         {/* Center: player + controls */}
-        <section className="flex-1 space-y-4 overflow-y-auto scroll-thin p-4">
+        <section className="order-first min-w-0 shrink-0 space-y-3 p-3 lg:order-none lg:flex-1 lg:space-y-4 lg:overflow-y-auto lg:p-4 scroll-thin">
           <StudioPlayer
             nowPlaying={nowPlaying}
             onAir={onAir}
@@ -140,6 +147,7 @@ export default function StudioConsole() {
           <div className="card flex flex-wrap items-center justify-between gap-3">
             <TransportControls
               autopilot={!!status?.autopilot}
+              canSetAutopilot={role !== "guest" && status !== null}
               onChanged={() => {
                 refreshStatus();
                 refreshQueue();
@@ -158,6 +166,8 @@ export default function StudioConsole() {
               studio={studio}
               token={token}
               access={access}
+              canOverride={role === "admin"}
+              onMicActive={setMicOpen}
               onChanged={() => {
                 refreshStudio();
                 refreshStatus();
@@ -168,7 +178,7 @@ export default function StudioConsole() {
         </section>
 
         {/* Right: queue panel */}
-        <aside className="flex w-80 shrink-0 flex-col border-l border-ink-700 bg-ink-800/40">
+        <aside className="order-first flex h-[26rem] shrink-0 flex-col border-l border-ink-700 bg-ink-800/40 lg:order-none lg:h-auto lg:w-80">
           {canChat && (
             <div className="flex border-b border-ink-700 text-xs font-semibold uppercase" role="tablist">
               {(["next", "chat"] as const).map((t) => (

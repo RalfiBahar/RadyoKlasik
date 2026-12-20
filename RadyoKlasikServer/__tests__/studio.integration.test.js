@@ -328,7 +328,7 @@ describe("ingest WS authorization", () => {
       .set("Authorization", AUTH)
       .send({ mode: "voiceover" });
     const sessionId = start.body.sessionId;
-    const token = jwt.sign({ role: "dj" }, process.env.SECRET_KEY);
+    const token = AUTH.split(" ")[1];
     // The legacy shared-secret token (no role) is public — never enough.
     const listener = jwt.sign({}, process.env.SECRET_KEY);
 
@@ -337,6 +337,30 @@ describe("ingest WS authorization", () => {
     expect(await ingest.authorize(listener, sessionId)).toBe(false);
     expect(await ingest.authorize("bad.token", sessionId)).toBe(false);
     expect(await ingest.authorize(null, sessionId)).toBe(false);
+  });
+
+  test("only the session owner and admins can control the live microphone", async () => {
+    const token = jwt.sign({ role: "dj", sub: dj.id }, process.env.SECRET_KEY);
+    const other = `Bearer ${token}`;
+    const { sessionId } = await liveSession.start();
+    expect(await ingest.authorize(token, sessionId)).toBe(false);
+    for (const action of ["mode", "stop"]) {
+      const url = `/api/v1/studio/session/${action}`;
+      await request(app).post(url).set("Authorization", other).send({ mode: "live", sessionId }).expect(403);
+      await request(app).post(url).set("Authorization", AUTH).send({ mode: "live", sessionId: "stale" }).expect(409);
+    }
+    expect(liveSession.isValidSession(sessionId)).toBe(true);
+    await liveSession.stop();
+    const next = await liveSession.start({ userId: dj.id });
+    expect(await ingest.authorize(token, next.sessionId)).toBe(true);
+    await request(app).post("/api/v1/studio/session/stop").set("Authorization", other)
+      .send({ sessionId: next.sessionId }).expect(200);
+  });
+
+  test("concurrent reservations admit exactly one DJ", async () => {
+    const results = await Promise.allSettled([liveSession.start(), liveSession.start()]);
+    expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((r) => r.status === "rejected").reason.code).toBe("SESSION_ACTIVE");
   });
 
   test("harborUrl points at the Liquidsoap harbor mount", () => {

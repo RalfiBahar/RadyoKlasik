@@ -10,6 +10,7 @@ import {
 } from "react";
 import { studioLogin } from "./api";
 import {
+  AUTH_CLEARED,
   clearAuth,
   getToken,
   isExpired,
@@ -38,6 +39,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
 
   useEffect(() => {
+    // Clearing storage in an API callback doesn't re-render the current tab.
+    const signedOut = () => setTokenState(null);
+    window.addEventListener(AUTH_CLEARED, signedOut);
     const t = getToken();
     // Only staff tokens (with a role) are usable here; anything else (expired,
     // or a pre-Phase-7 roleless token) sends the user back to the login page.
@@ -47,6 +51,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       clearAuth();
     }
     setReady(true);
+    return () => window.removeEventListener(AUTH_CLEARED, signedOut);
   }, []);
 
   const adopt = (t: string): Role | null => {

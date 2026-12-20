@@ -12,7 +12,7 @@ import {
 // Build an unsigned JWT-shaped string with a given payload (header.payload.sig).
 function fakeJwt(payload: Record<string, unknown>): string {
   const b64 = (o: unknown) =>
-    btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_");
+    Buffer.from(JSON.stringify(o)).toString("base64url");
   return `${b64({ alg: "HS256" })}.${b64(payload)}.sig`;
 }
 
@@ -34,6 +34,11 @@ describe("token storage", () => {
     expect(roleFromToken(fakeJwt({ iat: 1 }))).toBeNull();
     expect(roleFromToken(fakeJwt({ role: "superuser" }))).toBeNull();
     expect(roleFromToken(null)).toBeNull();
+  });
+
+  it("reads UTF-8 names in unpadded staff tokens", () => {
+    const name = "İdil Şahin · Çağla";
+    expect(nameFromToken(fakeJwt({ role: "dj", name }))).toBe(name);
   });
 
   it("decodes a JWT payload", () => {

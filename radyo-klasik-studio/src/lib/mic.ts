@@ -58,16 +58,27 @@ export function connectIngest(opts: {
   ws.binaryType = "arraybuffer";
 
   let recorder: MediaRecorder | null = null;
+  const failed = (event: Event) => {
+    opts.onError?.(event);
+    ws.close();
+  };
+  for (const track of stream.getTracks()) track.addEventListener("ended", failed);
 
   ws.onopen = () => {
-    const mimeType = pickMimeType();
-    recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-    recorder.ondataavailable = (e) => {
-      if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) {
-        ws.send(e.data);
-      }
-    };
-    recorder.start(timesliceMs);
+    try {
+      const mimeType = pickMimeType();
+      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorder.onerror = failed;
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) {
+          ws.send(e.data);
+        }
+      };
+      recorder.start(timesliceMs);
+    } catch {
+      failed(new Event("error"));
+      return;
+    }
     opts.onOpen?.();
   };
   ws.onclose = () => {
@@ -94,7 +105,10 @@ export function connectIngest(opts: {
     },
     close() {
       stopRecorder();
-      for (const track of stream.getTracks()) track.stop();
+      for (const track of stream.getTracks()) {
+        track.removeEventListener("ended", failed);
+        track.stop();
+      }
       try {
         ws.close();
       } catch {

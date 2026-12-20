@@ -74,16 +74,21 @@ interface RequestOptions {
   signal?: AbortSignal;
 }
 
+function handleAuthError(status: number, body: unknown, token: string | null) {
+  const revoked = status === 403 && body && typeof body === "object" &&
+    "code" in body && body.code === "SESSION_REVOKED";
+  // A slow response from an older login must not sign out the new session.
+  if ((status === 401 || revoked) && token && getToken() === token) clearAuth();
+}
+
 export async function apiFetch<T>(
   path: string,
   opts: RequestOptions = {}
 ): Promise<T> {
   const { method = "GET", body, query, auth = true, formData, signal } = opts;
   const headers: Record<string, string> = {};
-  if (auth) {
-    const token = getToken();
-    if (token) headers.Authorization = `Bearer ${token}`;
-  }
+  const token = auth ? getToken() : null;
+  if (token) headers.Authorization = `Bearer ${token}`;
 
   let payload: BodyInit | undefined;
   if (formData) {
@@ -100,13 +105,10 @@ export async function apiFetch<T>(
     signal,
   });
 
-  if (res.status === 401) {
-    clearAuth();
-    throw new ApiError(401, "Unauthorized", await safeBody(res));
-  }
-
   if (!res.ok) {
     const errBody = await safeBody(res);
+    handleAuthError(res.status, errBody, token);
+    if (res.status === 401) throw new ApiError(401, "Unauthorized", errBody);
     const message =
       (errBody && typeof errBody === "object" && "error" in errBody
         ? String((errBody as { error: unknown }).error)
@@ -208,7 +210,7 @@ export function uploadTrack(
       if (xhr.status >= 200 && xhr.status < 300) {
         resolve(body as Track);
       } else {
-        if (xhr.status === 401) clearAuth();
+        handleAuthError(xhr.status, body, token);
         const message =
           body && typeof body === "object" && "error" in body
             ? String((body as { error: unknown }).error)
@@ -326,16 +328,17 @@ export function startStudioSession(payload: {
   });
 }
 
-export function stopStudioSession(): Promise<StudioState> {
+export function stopStudioSession(sessionId: string): Promise<StudioState> {
   return apiFetch<StudioState>("/api/v1/studio/session/stop", {
     method: "POST",
+    body: { sessionId },
   });
 }
 
-export function setStudioMode(mode: StudioMode): Promise<StudioState> {
+export function setStudioMode(mode: StudioMode, sessionId: string): Promise<StudioState> {
   return apiFetch<StudioState>("/api/v1/studio/session/mode", {
     method: "POST",
-    body: { mode },
+    body: { mode, sessionId },
   });
 }
 
