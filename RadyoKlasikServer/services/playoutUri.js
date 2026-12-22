@@ -37,6 +37,7 @@ function annotateUri(track, opts = {}) {
     artist: track.artist || "",
     album: track.album || "",
     track_id: track.id,
+    deck_duration: track.duration,
     source,
     liq_amplify: replaygainToLinear(track.replaygain).toFixed(4),
     ...extra,

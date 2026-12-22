@@ -90,6 +90,7 @@ describe("GET /api/v1/playout/next (internal)", () => {
     expect(res.status).toBe(200);
     expect(res.text).toMatch(/^annotate:/);
     expect(res.text).toContain("track_id=");
+    expect(res.text).toContain("deck_duration=");
     expect(res.text).toContain("source=");
     expect(res.text).toContain("liq_amplify=");
     expect(res.text).toMatch(/tracks\/.+\.mp3$/);

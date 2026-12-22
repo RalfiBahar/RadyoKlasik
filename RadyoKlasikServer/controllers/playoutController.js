@@ -6,6 +6,7 @@ const autopilot = require("../services/autopilot");
 const queueSync = require("../services/queueSync");
 const liveSession = require("../services/liveSession");
 const icecastStatus = require("../services/icecastStatus");
+const liquidsoap = require("../services/liquidsoapClient");
 const { replaygainToLinear, annotateUri } = require("../services/playoutUri");
 const logger = require("../logger");
 
@@ -28,6 +29,7 @@ exports.next = async (req, res) => {
       "album",
       "type",
       "filePath",
+      "duration",
       "replaygain",
     ];
     // Phase 7: the schedule decides the pool (a scheduled playlist or the
@@ -227,6 +229,56 @@ exports.status = async (req, res) => {
       : null,
     autopilot: autopilot.isEnabled(),
   });
+};
+
+// The public metadata may be a live show. Only the mixer knows the music
+// position, including pauses, seeks and two consecutive plays of one file.
+async function sendDeck(res, command) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const reply = await liquidsoap.command(command);
+    if (reply === "stale" || reply === "transition") {
+      return res.status(409).json({
+        error: reply === "stale" ? "The track changed. Try again." : "Wait for the crossfade to finish.",
+      });
+    }
+    if (reply === "unavailable") {
+      return res.status(422).json({ error: "That position is unavailable on this track." });
+    }
+    const deck = JSON.parse(reply);
+    if (deck.active === false) return res.json(null);
+    if (!deck.trackId || !Number.isSafeInteger(deck.key) || !Number.isFinite(deck.position)) {
+      throw new Error("Invalid mixer response");
+    }
+    let song = nowPlaying.getMusic();
+    if (song?.trackId !== deck.trackId) {
+      // Recover artwork and title during API restarts or a metadata race.
+      const track = await Track.findByPk(deck.trackId);
+      song = track && {
+        title: track.title, artist: track.artist, album: track.album,
+        thumb: track.artworkPath ? `/media/${track.artworkPath}` : null,
+      };
+    }
+    return res.json({ ...song, ...deck });
+  } catch (err) {
+    logger.warn("Music deck unavailable", { error: String(err) });
+    return res.status(502).json({ error: "The music deck is unavailable." });
+  }
+}
+
+exports.deck = (req, res) =>
+  sendDeck(res, req.user.role === "guest" ? "deck.status" : "deck.status operator");
+
+exports.controlDeck = (req, res) => {
+  const { key, action, position } = req.body || {};
+  if (!Number.isSafeInteger(key) || key <= 0 || !["pause", "resume", "seek"].includes(action)) {
+    return res.status(400).json({ error: "A current play key and a deck action are required." });
+  }
+  const seek = action === "seek";
+  if (seek && (!Number.isFinite(position) || position < 0)) {
+    return res.status(400).json({ error: "A position in seconds is required." });
+  }
+  return sendDeck(res, `deck.control ${key} ${action}${seek ? " " + position.toFixed(3) : ""}`);
 };
 
 // POST /api/v1/playout/skip  (operator; JWT) — skip the current track on air,

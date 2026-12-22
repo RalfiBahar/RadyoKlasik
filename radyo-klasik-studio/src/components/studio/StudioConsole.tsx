@@ -4,6 +4,8 @@ import { useContext, useEffect, useRef, useState } from "react";
 import { MicActivity } from "@/components/AppShell";
 import { useAuth } from "@/lib/auth";
 import { useStudioRealtime } from "@/lib/useStudio";
+import { useDeck } from "@/lib/useDeck";
+import { useDeckLead } from "@/lib/useDeckLead";
 import { formatClock } from "@/lib/format";
 import { stationNow, stationTime } from "@/lib/schedule";
 import { Badge } from "@/components/ui";
@@ -53,11 +55,9 @@ export default function StudioConsole() {
   }, []);
 
   const onAir = !!studio?.onAir || status?.source === "live";
-  // Once the queue has loaded, its now-playing is authoritative (pushed live via
-  // queue:update on every track change AND on dead-air). A null there means the
-  // deck is genuinely empty (off-air silence), so don't fall back to the slower
-  // 5s status poll — that's only a bootstrap before the first queue load.
-  const nowPlaying = queue
+  // Public now-playing can be a live show. The mixer reports the actual
+  // song underneath it, including playhead changes during that show.
+  const publicTrack = queue
     ? queue.nowPlaying
     : status?.currentTrack
       ? {
@@ -71,16 +71,22 @@ export default function StudioConsole() {
         }
       : null;
 
+  const { deck, change, busy, error, refresh } = useDeck(queue);
+  const { leadMs, changeLead } = useDeckLead(token);
+  const nowPlaying = deck === undefined ? publicTrack : deck ?? (onAir ? publicTrack : null);
+  const canControl = role === "admin" || role === "dj";
   const onQueueChanged = () => refreshQueue();
 
   // Station air state for the top bar: a live DJ, AutoDJ/queue audio, or
   // genuine dead air (autopilot off + empty queue).
-  const airLabel = onAir ? "LIVE" : nowPlaying ? "ON AIR" : "OFF AIR";
+  const airLabel = onAir ? "LIVE" : deck?.paused ? "PAUSED" : nowPlaying ? "ON AIR" : "OFF AIR";
   const airClass = onAir
     ? "bg-red-600 text-white"
-    : nowPlaying
-      ? "bg-mint-bright text-slate-100"
-      : "bg-ink-700 text-slate-400";
+    : deck?.paused
+      ? "bg-amber-400 text-ink-900"
+      : nowPlaying
+        ? "bg-mint-bright text-slate-100"
+        : "bg-ink-700 text-slate-400";
   const dotClass = onAir ? "bg-white animate-pulse" : nowPlaying ? "bg-slate-100" : "bg-slate-500";
 
   return (
@@ -141,16 +147,23 @@ export default function StudioConsole() {
           <StudioPlayer
             nowPlaying={nowPlaying}
             onAir={onAir}
-            source={status?.source ?? nowPlaying?.source}
+            source={nowPlaying?.source ?? status?.source}
+            deck={deck}
+            leadMs={leadMs}
+            onControl={canControl ? change : undefined}
+            busy={busy}
+            error={error}
           />
 
           <div className="card flex flex-wrap items-center justify-between gap-3">
             <TransportControls
+              disabled={busy}
               autopilot={!!status?.autopilot}
               canSetAutopilot={role !== "guest" && status !== null}
               onChanged={() => {
                 refreshStatus();
                 refreshQueue();
+                refresh();
               }}
             />
             <div className="text-sm text-slate-400">
@@ -173,7 +186,7 @@ export default function StudioConsole() {
                 refreshStatus();
               }}
             />
-            <Monitor nowPlaying={nowPlaying} />
+            <Monitor nowPlaying={nowPlaying} deck={deck} leadMs={leadMs} onLeadChange={changeLead} />
           </div>
         </section>
 

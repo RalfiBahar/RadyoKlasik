@@ -8,10 +8,12 @@ import { setAutopilot, skipTrack } from "@/lib/api";
 export default function TransportControls({
   autopilot,
   canSetAutopilot,
+  disabled,
   onChanged,
 }: {
   autopilot: boolean;
   canSetAutopilot: boolean;
+  disabled?: boolean;
   onChanged?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
@@ -35,7 +37,7 @@ export default function TransportControls({
       <button
         className="btn-ghost"
         onClick={() => run(skipTrack)}
-        disabled={busy}
+        disabled={busy || disabled}
         aria-label="Skip current track"
         title="Skip"
       >

@@ -26,6 +26,8 @@ import type {
   StaffUser,
   StationSettings,
   PlayoutStatus,
+  MusicDeck,
+  DeckAction,
   QueueItem,
   QueueState,
   StudioMode,
@@ -283,6 +285,14 @@ export function removeFromQueue(id: string): Promise<QueueState> {
 
 export function getPlayoutStatus(signal?: AbortSignal): Promise<PlayoutStatus> {
   return apiFetch<PlayoutStatus>("/api/v1/playout/status", { signal });
+}
+
+export function getDeck(signal?: AbortSignal): Promise<MusicDeck | null> {
+  return apiFetch("/api/v1/playout/deck", { signal });
+}
+
+export function controlDeck(key: number, action: DeckAction): Promise<MusicDeck | null> {
+  return apiFetch("/api/v1/playout/deck", { method: "POST", body: { key, ...action } });
 }
 
 export function skipTrack(): Promise<{ ok: boolean }> {

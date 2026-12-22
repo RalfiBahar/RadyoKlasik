@@ -42,6 +42,10 @@ function get() {
   return silent ? null : current;
 }
 
+function getMusic() {
+  return current?.source === "live" ? shadow : current;
+}
+
 // Flag/unflag dead air. Returns the effective now-playing after the change.
 function setSilent(value) {
   silent = !!value;
@@ -76,4 +80,4 @@ function clear() {
   silent = false;
 }
 
-module.exports = { set, get, setSilent, isSilent, setShadow, promoteShadow, clear };
+module.exports = { set, get, getMusic, setSilent, isSilent, setShadow, promoteShadow, clear };

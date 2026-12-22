@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import { getTrack } from "@/lib/api";
-import type { NowPlaying } from "@/lib/types";
+import type { DeckAction, NowPlaying } from "@/lib/types";
+import { deckPosition, type DeckSnapshot } from "@/lib/useDeck";
+import { cuePosition, DEFAULT_LEAD_MS, formatLead } from "@/lib/useDeckLead";
 import { formatDuration } from "@/lib/format";
 import { Badge } from "@/components/ui";
 import Waveform from "./Waveform";
@@ -13,56 +15,55 @@ export default function StudioPlayer({
   nowPlaying,
   onAir,
   source,
+  deck,
+  leadMs = DEFAULT_LEAD_MS,
+  onControl,
+  busy,
+  error,
 }: {
   nowPlaying: NowPlaying | null;
   onAir: boolean;
   source?: string | null;
+  deck?: DeckSnapshot | null;
+  leadMs?: number;
+  onControl?: (action: DeckAction) => void;
+  busy?: boolean;
+  error?: string | null;
 }) {
-  const [duration, setDuration] = useState<number | null>(null);
+  const [fileDuration, setFileDuration] = useState<number | null>(null);
+  const duration = deck?.duration || fileDuration;
   const [elapsed, setElapsed] = useState(0);
   const live = source === "live" || onAir;
   const trackId = nowPlaying?.trackId ?? null;
 
-  // Estimated mic-to-air latency (Phase A) for the talk-over cue marker.
-  const airLatencyMs = Number(process.env.NEXT_PUBLIC_AIR_LATENCY_MS ?? 900);
-
   // Fetch the track duration when the on-air track changes.
   useEffect(() => {
     let active = true;
-    setDuration(null);
-    if (!trackId) return;
+    setFileDuration(null);
+    if (!trackId || deck?.duration) return;
     getTrack(trackId)
-      .then((t) => active && setDuration(t.duration ?? null))
-      .catch(() => active && setDuration(null));
+      .then((t) => active && setFileDuration(t.duration ?? null))
+      .catch(() => active && setFileDuration(null));
     return () => {
       active = false;
     };
-  }, [trackId]);
+  }, [trackId, deck?.duration]);
 
-  // Tick elapsed from the track's startedAt.
+  const startedAt = nowPlaying?.startedAt;
   useEffect(() => {
-    const startedAt = nowPlaying?.startedAt
-      ? new Date(nowPlaying.startedAt).getTime()
-      : null;
-    const compute = () => {
-      if (!startedAt) {
-        setElapsed(0);
-        return;
-      }
-      setElapsed(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
-    };
+    const compute = () => setElapsed(deckPosition(deck, { startedAt }));
     compute();
-    const id = setInterval(compute, 1000);
+    if (deck?.paused) return;
+    const id = setInterval(compute, 100);
     return () => clearInterval(id);
-  }, [nowPlaying?.startedAt, trackId]);
+  }, [deck, startedAt]);
 
   const progress = duration ? Math.min(1, elapsed / duration) : 0;
   const remaining = duration ? Math.max(0, duration - elapsed) : null;
-  // Talk-over cue: where a word spoken NOW lands on the track, offset ahead of
-  // the playhead by the mic-to-air latency. Only meaningful over a known track.
+  // The black line and seek gestures always use the actual station clock.
   const cue =
-    trackId && duration && duration > 0
-      ? Math.min(0.999, progress + airLatencyMs / 1000 / duration)
+    trackId && duration && duration > 0 && !deck?.paused && leadMs > 0
+      ? cuePosition(elapsed, duration, leadMs) / duration
       : null;
 
   return (
@@ -77,7 +78,7 @@ export default function StudioPlayer({
           )}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {live ? (
               <Badge tone="red">● ON AIR · LIVE</Badge>
             ) : nowPlaying ? (
@@ -85,6 +86,7 @@ export default function StudioPlayer({
             ) : (
               <Badge tone="neutral">OFF AIR · SILENT</Badge>
             )}
+            {deck?.paused && <span className="text-xs font-semibold text-amber-400">MUSIC PAUSED</span>}
           </div>
           <div className="mt-1 truncate text-xl font-bold text-slate-100">
             {nowPlaying?.title || "Nothing on air"}
@@ -97,14 +99,19 @@ export default function StudioPlayer({
         <div className="text-right text-sm tabular-nums text-slate-300">
           <div className="text-xs uppercase text-slate-500">Remaining</div>
           <div className="text-lg font-semibold">
-            {live ? "LIVE" : remaining != null ? `-${formatDuration(remaining)}` : "--:--"}
+            {remaining != null ? `-${formatDuration(remaining)}` : live ? "LIVE" : "--:--"}
           </div>
         </div>
       </div>
 
       <div className="mt-4">
         <Waveform
+          key={deck?.key ?? trackId}
           trackId={trackId}
+          duration={deck?.duration}
+          onSeek={deck?.duration && onControl && !busy && !deck.transitioning
+            ? (position) => onControl({ action: "seek", position })
+            : undefined}
           progress={progress}
           live={live && !trackId}
           cue={cue}
@@ -113,11 +120,34 @@ export default function StudioPlayer({
           <span>{formatDuration(elapsed)}</span>
           <span>{duration ? formatDuration(duration) : "--:--"}</span>
         </div>
-        {cue != null && (
+        {onControl && deck && (
+          <div className="mt-2 flex items-center gap-3">
+            <button
+              className={deck.paused ? "btn-primary shrink-0" : "btn-ghost shrink-0"}
+              disabled={busy || deck.transitioning}
+              onClick={() => onControl({ action: deck.paused ? "resume" : "pause" })}
+            >
+              <span aria-hidden="true">{deck.paused ? "▶" : "Ⅱ"}</span>
+              {deck.paused ? "Resume music" : "Pause music"}
+            </button>
+            <p className="text-xs leading-snug text-slate-400">
+              {deck.transitioning ? "Crossfading… Controls return when the tracks finish mixing."
+                : deck.duration > 0 ? "Click or drag to seek. These controls change the broadcast."
+                : "Changes affect everyone."}
+            </p>
+          </div>
+        )}
+        {deck?.paused && (
+          <p role="status" className="mt-2 text-xs text-amber-400">
+            {live ? "Mic stays live. Music resumes when the mic disconnects."
+              : "Listeners hear silence. Music resumes after a minute without a connected DJ panel."}
+          </p>
+        )}
+        {error && <p role="alert" className="mt-1 text-xs text-red-400">{error}</p>}
+        {cue != null && cue < 1 && (
           <div className="mt-1 flex items-center gap-1.5 text-[11px] text-amber-400/80">
             <span className="inline-block h-2 w-[2px] bg-amber-400/90" />
-            Mic→air ≈ {(airLatencyMs / 1000).toFixed(1)}s — speak when the marker
-            reaches the beat you want to hit.
+            Amber shows your {formatLead(leadMs)} lead. With Deck Out on, speak on the beat.
           </div>
         )}
       </div>

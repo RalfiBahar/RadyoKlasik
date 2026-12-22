@@ -127,9 +127,9 @@ async function reconcile() {
   return items;
 }
 
-// Skip the current track on air (whatever source is playing).
+// Skip underneath the pause gate so Skip also releases a held song.
 function skipCurrent() {
-  return liquidsoap.command(`${OUTPUT_ID}.skip`);
+  return liquidsoap.command(OUTPUT_ID === "radio_out" ? "deck.skip" : `${OUTPUT_ID}.skip`);
 }
 
 // List the RIDs currently in Liquidsoap's pending queue (best-effort).

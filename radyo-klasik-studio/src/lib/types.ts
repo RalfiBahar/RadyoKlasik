@@ -84,6 +84,17 @@ export interface NowPlaying {
   startedAt?: string | null;
 }
 
+export interface MusicDeck extends NowPlaying {
+  key: number;
+  trackId: string;
+  position: number;
+  duration: number;
+  paused: boolean;
+  transitioning: boolean;
+}
+
+export type DeckAction = { action: "pause" | "resume" } | { action: "seek"; position: number };
+
 export interface QueueState {
   nowPlaying: NowPlaying | null;
   items: QueueItem[];

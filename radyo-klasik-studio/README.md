@@ -19,8 +19,11 @@ For a local Next.js development server, copy `.env.example` to `.env.local` if t
 
 ## Broadcasting
 
+See the [Virtual Studio DJ guide](./VIRTUAL_STUDIO.md) for timing a voice-over, cueing a song and recording a live programme.
+
 - **Autoplay** controls the station's automated rotation. **Autofeed** selects how the microphone mixes with music. On gives voice-over with ducking. Off gives a full takeover when the mic connects.
-- **Deck Out** monitors the current library file. **Listen** plays the buffered public broadcast including the microphone. Use headphones.
+- **Deck Out** plays the current library file 1.65 seconds ahead by default. The amber cue follows that lead. Each DJ can adjust the timing in this browser from 0 to 4 seconds in 50 ms steps. **Listen** plays the buffered public broadcast including the microphone. Use headphones.
+- **Pause music**, **Resume music** and the waveform control the song on air. The microphone and stream stay up during a pause.
 - **Queued** shows the combined track duration of manual requests. AutoDJ suggestions and crossfades are excluded. Drag a request or use its up and down buttons.
 - **Recorder** opens the shared recording controls inside Virtual Studio. Closing the dialog keeps the recorder running and the timer visible. Use **Stop & save** to finish. The saved show appears in Recordings.
 - Leaving Virtual Studio releases that tab's microphone. The panel asks before navigating away from an open mic using the section menu or Sign out. Another DJ can observe the live state. An admin can end a remote session.
@@ -32,7 +35,7 @@ Run `npm test`, `npm run lint` and `npm run build`. For the following checks, us
 | Section | Check |
 | --- | --- |
 | Dashboard | Compare now-playing, recent tracks and stream address with the API and Icecast. |
-| Virtual Studio | Queue, play next, reorder, remove, skip, toggle AutoDJ, listen on all three qualities and test Deck Out. Exercise both mic modes, recording, navigation and disconnect recovery. |
+| Virtual Studio | Queue, play next, reorder, remove, skip, toggle AutoDJ and listen on all three qualities. Check Deck Out and the recorded mix while pausing, seeking in both directions, and resuming with a live mic. Check playback after silence, stale track changes, both mic modes, navigation and disconnect recovery. |
 | Media Library | Upload and preview a test file. Change its tags and cover, search and filter, then bulk-edit and delete test tracks. |
 | Playlists | Create, rename, add tracks, reorder, remove and delete. |
 | Recordings | Record a known signal. Check the start and end in the saved audio, preview, edit, replace the file, search and delete. Check paging with more than 25 items. |

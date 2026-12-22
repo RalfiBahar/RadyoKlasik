@@ -54,8 +54,8 @@ live_harbor_password = env_or("LIVE_HARBOR_PASSWORD", "hackme-live")
 # Seconds the harbor tolerates silence/stalls before declaring the source dead
 # and failing back to AutoDJ (the configurable failback window).
 live_harbor_timeout = float_of_string(env_or("LIVE_HARBOR_TIMEOUT", "10.0"))
-# Harbor prebuffer (seconds). This is the dominant mic-to-air latency knob: the
-# DJ's voice is delayed by roughly this much before it reaches the mixer. Phase
+# Harbor prebuffer (seconds). This is part of the mic-to-mixer delay, which
+# also includes browser capture, encoding, network and decoding. Phase
 # A lowered it from 2.0 to 0.5 for tight, *consistent* live talk-over timing.
 # Lower = tighter timing but less tolerant of network jitter (risk of dropouts);
 # raise it again if the live mic stutters on a poor connection.
@@ -88,6 +88,18 @@ def fetch_next() =
   end
 end
 
+# Keep the music deck separate from public "now playing" during a live show.
+# A play has its own key even for consecutive copies of the same song.
+deck_key = ref(0)
+deck_id = ref("")
+deck_source = ref("")
+deck_length = ref(0.)
+deck_offset = ref(0.)
+deck_cue = ref(-1.)
+deck_paused = ref(false)
+deck_last_seen = ref(0.)
+mic_connected = ref(false)
+
 # --- Now-playing metadata hook -------------------------------------------
 # POST track metadata to the API (cache now-playing + write PlayHistory). The
 # annotate fields arrive here as metadata keys. The POST runs in its own thread
@@ -102,6 +114,12 @@ end
 # round-trip, letting the API mark the matching QueueItem as aired.
 def make_on_track(default_source) =
   def on_track_meta(m) =
+    deck_id := m["track_id"]
+    deck_source := default_source
+    deck_length := float_of_string(default=0., m["deck_duration"])
+    deck_offset := 0.
+    deck_cue := -1.
+    deck_key := int_of_float(time() * 1000.)
     title = m["title"]
     payload =
       json.stringify(
@@ -184,20 +202,120 @@ requests.on_track(make_on_track("request"))
 # track_sensitive=true: a freshly-queued item waits for the current track to
 # end (like RadioJar's queue) instead of cutting the song off mid-play. The
 # operator can still "play now" by queueing at the front and pressing Skip.
-program =
+deck =
   fallback(id="program", track_sensitive=true, [requests, autodj])
 
-# Smooth crossfades between consecutive tracks / source transitions. Applied
-# above the per-source on_track hooks (which need clean pre-crossfade
-# boundaries) but below the emergency failover.
-program =
-  crossfade(
-    id="program_xfade",
-    duration=crossfade_dur,
+# A newly selected source can initially report zero remaining, even after
+# silence. Limit lookahead to one frame until the real end of the song.
+# The lower-level cross operator accepts a dynamic duration in 2.2.
+def fade_window() =
+  left = deck.remaining()
+  if left > 0. and left <= crossfade_dur then
+    crossfade_dur
+  else
+    settings.frame.duration()
+  end
+end
+
+def mix_tracks(outgoing, incoming) =
+  cross.simple(
     fade_in=crossfade_dur,
     fade_out=crossfade_dur,
-    program
+    initial_fade_out_metadata=outgoing.metadata,
+    initial_fade_in_metadata=incoming.metadata,
+    outgoing.source, incoming.source
   )
+end
+
+program =
+  metadata.deduplicate(
+    id="program_xfade",
+    cross(conservative=false, duration=fade_window, mix_tracks, deck)
+  )
+
+# During a crossfade the decoder has already read the start of the next
+# song. Account for those queued samples and disallow jumps until it drains.
+def deck_buffer() =
+  left = program.remaining()
+  if left >= 0. and left <= crossfade_dur and deck.remaining() > left + 0.1 then
+    left
+  else
+    0.
+  end
+end
+
+def deck_status(viewer) =
+  if viewer == "operator" then deck_last_seen := time() end
+  buffer = deck_buffer()
+  json.stringify({
+    key = deck_key(),
+    trackId = deck_id(),
+    source = deck_source(),
+    active = deck_id() != "" and (deck_paused() or deck.is_ready()),
+    paused = deck_paused(),
+    duration = deck_length(),
+    transitioning = buffer > 0.,
+    position = if deck_cue() >= 0. then deck_cue() else max(0., deck.elapsed() + deck_offset() - buffer) end
+  })
+end
+
+# Liquidsoap 2.2 FFmpeg seeks relative to duration - remaining. After a
+# rewind this reference can differ from the audible playhead. elapsed()
+# only counts samples pulled, so keep the display offset separately.
+def seek_music(key, target) =
+  delta = target - (deck_length() - deck.remaining())
+  moved = deck.seek(delta)
+  if key != deck_key() then
+    "stale"
+  elsif abs(moved - delta) > 0.15 then
+    "unavailable"
+  else
+    deck_offset := target - deck.elapsed()
+    "ok"
+  end
+end
+
+# While paused the decoder doesn't pull new samples or refresh remaining().
+# Apply only the final cue once, just before the decoder starts again.
+def resume_music() =
+  target = deck_cue()
+  deck_cue := -1.
+  result = if target >= 0. then seek_music(deck_key(), target) else "ok" end
+  deck_paused := false
+  result
+end
+
+def deck_control(args) =
+  parts = string.split(separator=" ", args)
+  key = int_of_string(default=0, list.nth(default="", parts, 0))
+  action = list.nth(default="", parts, 1)
+  target = float_of_string(default=-1., list.nth(default="", parts, 2))
+  if key != deck_key() or deck_id() == "" or (not deck_paused() and not deck.is_ready()) then
+    "stale"
+  elsif action == "resume" then
+    result = resume_music()
+    if result == "ok" then deck_status("") else result end
+  elsif deck_buffer() > 0. then
+    "transition"
+  elsif action == "pause" then
+    deck_last_seen := time()
+    deck_paused := true
+    deck_status("")
+  elsif action == "seek" and target >= 0. and target < deck_length() and deck.remaining() >= 0. then
+    if deck_paused() then
+      deck_cue := target
+      deck_status("")
+    else
+      result = seek_music(key, target)
+      if result == "ok" then deck_status("") else result end
+    end
+  else
+    "unavailable"
+  end
+end
+
+server.register(namespace="deck", "status", deck_status)
+server.register(namespace="deck", "control", deck_control)
 
 # --- Emergency / dead-air failover ---------------------------------------
 # The emergency playlist is an AUTOMATION safety net: it covers AutoDJ gaps
@@ -278,6 +396,28 @@ music =
     music
   )
 
+# Hold the decoder by pulling silence instead, after dead-air detection
+# and before the mic mix. All encoders stay connected and the mic stays live.
+def skip_music(_) =
+  deck_cue := -1.
+  music.skip()
+  deck_paused := false
+  "Done."
+end
+server.register(namespace="deck", "skip", skip_music)
+
+# A closed or disconnected studio must not leave the station silent forever.
+# An open DJ/admin studio refreshes the deck every two seconds. Keep the hold
+# throughout a live mic session even if the browser throttles background tabs.
+def hold_music() =
+  if deck_paused() and not mic_connected() and time() - deck_last_seen() > 60. then
+    result = resume_music()
+    log("Resuming unattended music deck (#{result})")
+  end
+  deck_paused()
+end
+music = switch(track_sensitive=false, [(hold_music, blank()), ({true}, music)])
+
 # --- Phase 4: live DJ mix + voice-over ducking ---------------------------
 # Two interactive (telnet-settable) controls drive the live behavior so the API
 # can switch modes per session / per DJ without reloading the script:
@@ -326,12 +466,13 @@ live =
     port=live_harbor_port,
     user=live_harbor_user,
     password=live_harbor_password,
-      timeout=live_harbor_timeout,
-      buffer=live_harbor_buffer,
+    timeout=live_harbor_timeout,
+    buffer=live_harbor_buffer,
     on_connect=
       fun(_) ->
         begin
           log(level=3, "live harbor: source connected")
+          mic_connected := true
           notify_harbor("connect")
         end,
     on_disconnect=
@@ -340,7 +481,9 @@ live =
           # Restore music instantly so a dropped studio never leaves dead air,
           # even mid full-takeover (music_gain was 0).
           music_gain.set(1.)
-          log(level=3, "live harbor: source disconnected")
+          mic_connected := false
+          result = resume_music()
+          log(level=3, "live harbor: source disconnected, music #{result}")
           notify_harbor("disconnect")
         end,
     "live"
@@ -405,8 +548,7 @@ radio = mksafe(radio)
 #   HLS          AAC 128k + 64k  adaptive playlist written to HLS_DIR and served
 #                                as static files by Caddy (/hls/live.m3u8), so
 #                                it can sit behind any CDN.
-# The MP3 output keeps the explicit id "radio_out": the API skips the current
-# track through it (skipping the shared source affects every output).
+# Every output follows the shared music deck and live mic.
 def icecast_out(~id, ~mount, ~name, enc) =
   output.icecast(
     id=id,

@@ -49,6 +49,7 @@ services:
         NEXT_PUBLIC_WS_URL: ""
         # Empty: the panel asks the API, which answers stream.<domain>.
         NEXT_PUBLIC_STREAM_URL: ""
+        NEXT_PUBLIC_AIR_LATENCY_MS: ${NEXT_PUBLIC_AIR_LATENCY_MS:-1650}
         NEXT_PUBLIC_BROADCAST_HOST: ${STREAM_DOMAIN:-stream.radyoklasik.online}
         NEXT_PUBLIC_BROADCAST_PORT: ${LIVE_HARBOR_PORT:-8005}
     restart: always

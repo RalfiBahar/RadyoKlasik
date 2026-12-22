@@ -82,9 +82,9 @@ describe("queueSync command mapping", () => {
     expect(item.save).toHaveBeenCalled();
   });
 
-  test("skipCurrent skips the output source (radio_out.skip)", async () => {
+  test("skipCurrent skips the music even when paused", async () => {
     await queueSync.skipCurrent();
-    expect(liquidsoap.command).toHaveBeenCalledWith("radio_out.skip");
+    expect(liquidsoap.command).toHaveBeenCalledWith("deck.skip");
   });
 
   test("clearLiquidsoap sends requests.clear", async () => {

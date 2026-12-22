@@ -280,14 +280,70 @@ describe("now-playing recovery", () => {
   });
 });
 
+describe("music transport", () => {
+  const url = "/api/v1/playout/deck";
+  const post = (body, auth = AUTH) => request(app).post(url).set("Authorization", auth).send(body);
+  const asRole = (role) => `Bearer ${jwt.sign({ role }, process.env.SECRET_KEY)}`;
+  const state = () => ({
+    key: 42, trackId: trackA.id, source: "autodj", duration: 50,
+    position: 11.2, paused: true, transitioning: false, active: true,
+  });
+
+  test("returns the song under the live mic without changing public metadata", async () => {
+    nowPlaying.setShadow({ trackId: trackA.id, title: "Bed" });
+    nowPlaying.set({ source: "live", title: "Live DJ" });
+    liquidsoap.command.mockResolvedValueOnce(JSON.stringify(state()));
+    const res = await request(app).get(url).set("Authorization", AUTH);
+    expect(res.body).toMatchObject({ ...state(), title: "Bed" });
+    expect(liquidsoap.command).toHaveBeenLastCalledWith("deck.status operator");
+    expect(nowPlaying.get().title).toBe("Live DJ");
+    nowPlaying.clear();
+  });
+
+  test("requires staff to read and admin or DJ to change the music", async () => {
+    expect((await request(app).get(url)).status).toBe(401);
+    liquidsoap.command.mockResolvedValueOnce(JSON.stringify({ active: false }));
+    const idle = await request(app).get(url).set("Authorization", asRole("guest"));
+    expect(idle.body).toBeNull();
+    expect(liquidsoap.command).toHaveBeenLastCalledWith("deck.status");
+    expect((await post({ key: 42, action: "pause" }, asRole("guest"))).status).toBe(403);
+    liquidsoap.command.mockResolvedValueOnce(JSON.stringify(state()));
+    const res = await post({ key: 42, action: "pause" }, asRole("dj"));
+    expect(res.body.paused).toBe(true);
+    expect(liquidsoap.command).toHaveBeenLastCalledWith("deck.control 42 pause");
+  });
+
+  test("forwards an absolute seek, rejects stale plays and reports mixer outages", async () => {
+    liquidsoap.command.mockResolvedValueOnce(JSON.stringify(state()));
+    expect((await post({ key: 42, action: "seek", position: 11.2 })).status).toBe(200);
+    expect(liquidsoap.command).toHaveBeenLastCalledWith("deck.control 42 seek 11.200");
+    for (const reason of ["stale", "transition"]) {
+      liquidsoap.command.mockResolvedValueOnce(reason);
+      expect((await post({ key: 42, action: "resume" })).status).toBe(409);
+    }
+    liquidsoap.command.mockRejectedValueOnce(new Error("offline"));
+    expect((await post({ key: 42, action: "pause" })).status).toBe(502);
+  });
+
+  test.each([
+    { key: 0, action: "pause" }, { key: "42\nquit", action: "pause" },
+    { key: 42, action: "pause\nquit" }, { key: 42, action: "seek", position: -1 },
+    { key: 42, action: "seek", position: "2" }, { key: 42, action: "seek" },
+  ])("rejects invalid commands before contacting the mixer %j", async (body) => {
+    const count = liquidsoap.command.mock.calls.length;
+    expect((await post(body)).status).toBe(400);
+    expect(liquidsoap.command.mock.calls.length).toBe(count);
+  });
+});
+
 describe("POST /api/v1/playout/skip", () => {
-  test("skips the current track via the output source", async () => {
+  test("skips the current track via the music deck", async () => {
     const res = await request(app)
       .post("/api/v1/playout/skip")
       .set("Authorization", AUTH);
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(liquidsoap.command).toHaveBeenCalledWith("radio_out.skip");
+    expect(liquidsoap.command).toHaveBeenCalledWith("deck.skip");
   });
 
   test("requires a JWT", async () => {
