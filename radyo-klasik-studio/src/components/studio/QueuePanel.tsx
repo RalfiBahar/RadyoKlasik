@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { removeFromQueue, reorderQueue } from "@/lib/api";
-import type { AutoDjQueueItem, QueueItem } from "@/lib/types";
+import type { AutoDjQueueItem, QueueItem, ScheduleNow } from "@/lib/types";
+import type { DeckSnapshot } from "@/lib/useDeck";
+import { queueTiming, overrunSeconds, type TrackWindow } from "@/lib/queueTiming";
 import { reorder } from "@/lib/array";
 import { formatDuration } from "@/lib/format";
 import { Badge } from "@/components/ui";
@@ -14,17 +16,29 @@ export default function QueuePanel({
   items,
   autodjItems = [],
   autopilot = false,
+  deck,
+  schedule,
   onChanged,
 }: {
   items: QueueItem[];
   autodjItems?: AutoDjQueueItem[];
   autopilot?: boolean;
+  deck?: DeckSnapshot | null;
+  schedule?: ScheduleNow | null;
   onChanged?: () => void;
 }) {
   const [dragIndex, setDragIndex] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const duration = items.reduce((sum, item) => sum + (item.track?.duration ?? 0), 0);
+  const timezone = schedule?.timezone ?? "Europe/Istanbul";
+  const clock = useMemo(() => new Intl.DateTimeFormat("en-GB", {
+    timeZone: timezone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23",
+  }), [timezone]);
+  const times = queueTiming(deck, autopilot ? [...items, ...autodjItems] : items);
+  const end = items.length ? times.get(items[items.length - 1].id)?.end : undefined;
+  const next = schedule?.next;
+  const over = overrunSeconds(end, next?.startsAt);
 
   const change = async (request: () => Promise<unknown>) => {
     if (busy) return;
@@ -55,6 +69,18 @@ export default function QueuePanel({
           </span>
         )}
       </div>
+      {(items.length > 0 || (autopilot && autodjItems.length > 0)) && (
+        <div className="space-y-1 border-b border-ink-700 bg-white/80 px-3 py-2 text-xs text-slate-400">
+          <div>{deck?.paused ? "Timing paused until music resumes" : !times.size
+            ? "Waiting for track timing"
+            : `Est. station time · ${deck?.crossfade ?? 0} s crossfade`}</div>
+          {end && <div className="font-semibold tabular-nums text-slate-100">Requests finish ≈ {clock.format(end)}</div>}
+          {next && <div className={over ? "font-semibold text-red-600" : "text-slate-400"} role={over ? "alert" : undefined}>
+            {over ? `Over by ${formatDuration(over)} · ` : "Next slot · "}
+            {next.title} at {clock.format(Date.parse(next.startsAt))}
+          </div>}
+        </div>
+      )}
       {error && <p role="alert" className="px-3 py-2 text-xs text-red-400">{error}</p>}
       <ul className="flex-1 overflow-y-auto scroll-thin" data-testid="queue-list">
         {items.map((item, idx) => (
@@ -86,6 +112,7 @@ export default function QueuePanel({
               <div className="truncate text-xs text-slate-500">
                 {item.track?.artist || "—"} · {formatDuration(item.track?.duration)}
               </div>
+              <Timing value={times.get(item.id)} clock={clock} />
             </div>
             <SourceBadge item={item} />
             {items.length > 1 && (
@@ -135,6 +162,7 @@ export default function QueuePanel({
                   <div className="truncate text-xs text-slate-500">
                     {item.track?.artist || "—"} · {formatDuration(item.track?.duration)}
                   </div>
+                <Timing value={times.get(item.id)} clock={clock} />
                 </div>
                 <Badge tone={item.kind === "jingle" ? "amber" : "green"}>
                   {item.kind === "jingle" ? "JINGLE" : "AUTO"}
@@ -151,6 +179,15 @@ export default function QueuePanel({
           </li>
         )}
       </ul>
+    </div>
+  );
+}
+
+function Timing({ value, clock }: { value?: TrackWindow; clock: Intl.DateTimeFormat }) {
+  if (!value) return null;
+  return (
+    <div className="text-[11px] tabular-nums text-slate-400">
+      {clock.format(value.start)}–{clock.format(value.end)}
     </div>
   );
 }

@@ -21,6 +21,9 @@ function serialize(slot) {
     startMinute: slot.startMinute,
     durationMinutes: slot.durationMinutes,
     shuffle: slot.shuffle,
+    autoRecord: slot.autoRecord,
+    recordBefore: slot.recordBefore,
+    recordAfter: slot.recordAfter,
     color: slot.color || (slot.show && slot.show.color) || null,
   };
 }
@@ -50,6 +53,16 @@ function validate(v) {
     return "durationMinutes must be 5..1440";
   }
   if (v.color && !/^#[0-9a-f]{6}$/i.test(v.color)) return "color must be #rrggbb";
+  if (typeof v.autoRecord !== "boolean") return "autoRecord must be a boolean";
+  for (const minutes of [v.recordBefore, v.recordAfter]) {
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 30) {
+      return "Recording padding must be 0 to 30 whole minutes";
+    }
+  }
+  const limit = Number(process.env.RECORDING_MAX_HOURS || 6) * 60;
+  if (v.autoRecord && v.recordBefore + v.durationMinutes + v.recordAfter > limit) {
+    return `Recording including padding exceeds the ${limit} minute recorder limit`;
+  }
   return null;
 }
 
@@ -62,6 +75,9 @@ const FIELDS = [
   "startMinute",
   "durationMinutes",
   "shuffle",
+  "autoRecord",
+  "recordBefore",
+  "recordAfter",
   "color",
 ];
 
@@ -104,7 +120,7 @@ exports.now = (req, res) => res.json(scheduler.getNow());
 // POST /api/v1/schedule
 exports.create = async (req, res) => {
   try {
-    const values = { shuffle: true, ...pick(req.body || {}) };
+    const values = { shuffle: true, autoRecord: false, recordBefore: 0, recordAfter: 0, ...pick(req.body || {}) };
     if (values.date) values.dayOfWeek = null;
     const error = validate(values);
     if (error) return res.status(400).json({ error });

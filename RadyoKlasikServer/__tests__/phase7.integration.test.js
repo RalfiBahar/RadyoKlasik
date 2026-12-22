@@ -209,6 +209,51 @@ describe("shows + schedule", () => {
     expect(res.status).toBe(400);
   });
 
+  test("recording is opt-in, admin-only and validates the full recording window", async () => {
+    const show = await makeShow();
+    const path = "/api/v1/schedule";
+    const body = nowSlot({ showId: show.id });
+    const slot = await request(app).post(path).set("Authorization", ADMIN).send(body).expect(201);
+    expect(slot.body).toMatchObject({ autoRecord: false, recordBefore: 0, recordAfter: 0 });
+    const url = path + "/" + slot.body.id;
+    await request(app).patch(url).set("Authorization", tokenFor(await createDj()))
+      .send({ autoRecord: true }).expect(403);
+    for (const patch of [
+      { autoRecord: "true" }, { recordBefore: -1 }, { recordAfter: 31 }, { recordBefore: 1.5 },
+      { durationMinutes: 360, autoRecord: true, recordAfter: 1 },
+    ]) {
+      await request(app).patch(url).set("Authorization", ADMIN).send(patch).expect(400);
+    }
+  });
+
+  test("automatically records once per occurrence even when a new tick reloads an idle recorder", async () => {
+    const recorder = require("../services/recorder");
+    const start = jest.spyOn(recorder, "start").mockImplementation(() => ({}));
+    try {
+      const show = await makeShow();
+      const config = { autoRecord: true, recordBefore: 1, recordAfter: 3 };
+      const res = await request(app).post("/api/v1/schedule").set("Authorization", ADMIN)
+        .send(nowSlot({ showId: show.id, ...config })).expect(201);
+      expect(res.body).toMatchObject(config);
+      expect(res.body).not.toHaveProperty("lastRecordingKey");
+      const row = await ScheduleSlot.findByPk(res.body.id);
+      expect(row.lastRecordingKey).toBeTruthy();
+      expect(start).toHaveBeenCalledWith(expect.objectContaining({
+        title: show.title, startedBy: "Schedule",
+        scheduled: expect.objectContaining({ slotId: row.id, key: row.lastRecordingKey }),
+      }));
+      await Promise.all([scheduler.refresh(), scheduler.refresh()]);
+      expect(start).toHaveBeenCalledTimes(1);
+      expect(scheduler.getNow().active.autoRecord).toBe(true);
+      // A disconnected recorder worker can retry while the show is still on.
+      await start.mock.calls[0][0].onInterrupted();
+      await scheduler.refresh();
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      start.mockRestore();
+    }
+  });
+
   test("a slot running now becomes the active slot", async () => {
     const show = await makeShow();
     const res = await request(app)

@@ -1,4 +1,6 @@
 const { Track, PlayHistory } = require("../models");
+const path = require("node:path");
+const { TRACKS_DIR, MEDIA_DIR } = require("../config/storage");
 const rotation = require("../services/rotation");
 const scheduler = require("../services/scheduler");
 const nowPlaying = require("../services/nowPlaying");
@@ -279,6 +281,57 @@ exports.controlDeck = (req, res) => {
     return res.status(400).json({ error: "A position in seconds is required." });
   }
   return sendDeck(res, `deck.control ${key} ${action}${seek ? " " + position.toFixed(3) : ""}`);
+};
+
+// Only accept a library id. Never forward client-provided URIs or titles to
+// the mixer. A play key protects a later clip from a delayed stop request.
+async function soundboard(res, command) {
+  res.set("Cache-Control", "no-store");
+  try {
+    const reply = await liquidsoap.command(command);
+    if (reply === "busy") return res.status(409).json({ error: "Another jingle is playing." });
+    if (reply === "stale") return res.status(409).json({ error: "The jingle changed. Try again." });
+    if (reply === "unavailable") return res.status(422).json({ error: "The jingle file is unavailable." });
+    const state = JSON.parse(reply);
+    if (state.active === false) return res.json(null);
+    if (!state.trackId || !Number.isSafeInteger(state.key)) throw new Error("Invalid soundboard state");
+    const track = await Track.findByPk(state.trackId, { attributes: ["title"] });
+    return res.json({ ...state, title: track?.title || "Jingle" });
+  } catch (err) {
+    logger.warn("Soundboard unavailable", { error: String(err) });
+    return res.status(502).json({ error: "The soundboard is unavailable." });
+  }
+}
+
+exports.soundboardStatus = (req, res) => soundboard(res, "soundboard.status");
+exports.controlSoundboard = async (req, res) => {
+  const { action, key, trackId, volume = 0.8 } = req.body || {};
+  try {
+    if (liveSession.isActive() && !liveSession.canControl(req.user)) {
+      return res.status(403).json({ error: "Another DJ owns the live session." });
+    }
+    if (action === "stop" && Number.isSafeInteger(key) && key > 0) {
+      return soundboard(res, `soundboard.stop ${key}`);
+    }
+    if (action !== "play" || typeof trackId !== "string" ||
+        !/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i.test(trackId) ||
+        !Number.isFinite(volume) || volume <= 0 || volume > 1) {
+      return res.status(400).json({ error: "Select a jingle and a volume between 1% and 100%." });
+    }
+    const access = await scheduler.liveAccess(req.user);
+    if (!access.allowed) return res.status(403).json({ error: access.reason });
+    const track = await Track.findByPk(trackId);
+    if (!track || track.type !== "jingle") return res.status(404).json({ error: "Jingle not found." });
+    const file = path.resolve(MEDIA_DIR, track.filePath);
+    if (path.dirname(file) !== path.resolve(TRACKS_DIR) || /\s/.test(file)) {
+      return res.status(422).json({ error: "Invalid jingle file." });
+    }
+    const level = (replaygainToLinear(track.replaygain) * volume).toFixed(4);
+    return soundboard(res, `soundboard.play ${track.id} ${level} ${file}`);
+  } catch (err) {
+    logger.error("Jingle lookup failed", { error: String(err) });
+    return res.status(500).json({ error: "Could not load this jingle." });
+  }
 };
 
 // POST /api/v1/playout/skip  (operator; JWT) — skip the current track on air,

@@ -44,6 +44,9 @@ export default function SlotModal({
   const [date, setDate] = useState(slot?.date || draft?.date || "");
   const [start, setStart] = useState(minutesToTime(slot?.startMinute ?? draft?.startMinute ?? 600));
   const [duration, setDuration] = useState(slot?.durationMinutes ?? 60);
+  const [autoRecord, setAutoRecord] = useState(slot?.autoRecord ?? false);
+  const [recordBefore, setRecordBefore] = useState(slot?.recordBefore ?? 0);
+  const [recordAfter, setRecordAfter] = useState(slot?.recordAfter ?? 0);
   const [shuffle, setShuffle] = useState(slot?.shuffle ?? true);
   const [color, setColor] = useState(slot?.color || "");
   const [saving, setSaving] = useState(false);
@@ -60,6 +63,9 @@ export default function SlotModal({
       playlistId: playlistId || null,
       startMinute: timeToMinutes(start),
       durationMinutes: duration,
+      autoRecord,
+      recordBefore: autoRecord ? recordBefore : 0,
+      recordAfter: autoRecord ? recordAfter : 0,
       shuffle,
       color: color || null,
       ...(repeat === "once" ? { date, dayOfWeek: null } : { dayOfWeek, date: null }),
@@ -221,6 +227,31 @@ export default function SlotModal({
         </Field>
       </div>
 
+      <div className="space-y-2 rounded-lg border border-ink-700 bg-ink-900 p-3">
+        <label className="flex items-center gap-2 text-sm font-semibold">
+          <input type="checkbox" checked={autoRecord} onChange={e => setAutoRecord(e.target.checked)} />
+          Record automatically
+        </label>
+        {autoRecord && (
+          <>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Start early (min)">
+                <input type="number" className="input" min={0} max={30} step={1} value={recordBefore}
+                  onChange={e => setRecordBefore(Number(e.target.value))} />
+              </Field>
+              <Field label="End late (min)">
+                <input type="number" className="input" min={0} max={30} step={1} value={recordAfter}
+                  onChange={e => setRecordAfter(Number(e.target.value))} />
+              </Field>
+            </div>
+            <p className="text-xs text-slate-400">
+              {minutesToTime(timeToMinutes(start) - recordBefore)}–{minutesToTime(timeToMinutes(start) + duration + recordAfter)}
+              {" · "}{duration + recordBefore + recordAfter} min{repeat === "weekly" ? " each week" : ""}.
+              {" "}The server saves the broadcast to Recordings, even with the panel closed. A manual recording takes priority.
+            </p>
+          </>
+        )}
+      </div>
       <label className="flex items-center gap-2 text-sm text-slate-300">
         <input type="checkbox" checked={shuffle} onChange={(e) => setShuffle(e.target.checked)} />
         Shuffle the playlist (off = play in list order)

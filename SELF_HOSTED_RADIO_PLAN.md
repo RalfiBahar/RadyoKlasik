@@ -1059,7 +1059,6 @@ clock and schedule labels use station time; browser AGC disabled on the mic.
   RadioJar cancellation (Phase 10), not the server deploy.
 - Listener website: HD / low-bandwidth / HLS quality selector; announcement on
   the desktop layout.
-- Auto-record scheduled shows.
 
 ## RadioJar feature parity checklist (acceptance criteria)
 
@@ -1076,6 +1075,8 @@ clock and schedule labels use station time; browser AGC disabled on the mic.
 - [x] Broadcast link settings surfaced (host/port/mount/credentials) (Phase 5 ✅ read-only Dashboard card; source password masked)
 - [ ] Public listener web + mobile fully on self-hosted stream + nowplaying (Phase 8 — web ✅, mobile pending)
 - [x] Recording of the live stream preserved (Phase 8 ✅ — records from Icecast)
+- [x] Optional automatic recording of one-off and weekly slots with start and end padding
+- [x] Virtual Studio queue timing, show overrun warnings and live jingle soundboard
 
 ## Dependency order (run phases sequentially)
 0 → 1 → 2 → 3 → 4 → 5 → 6 → 7 → 8 → 9 → 10. Phases 5 and 6 can overlap once their backing APIs (1–4 / 6 collector) exist; everything else is strictly sequential.

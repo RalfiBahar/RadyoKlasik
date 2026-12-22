@@ -18,6 +18,8 @@ router.post("/airstate", internalOnly, playout.airstate);
 router.get("/status", staff, playout.status);
 router.get("/deck", staff, playout.deck);
 router.post("/deck", editors, playout.controlDeck);
+router.get("/soundboard", editors, playout.soundboardStatus);
+router.post("/soundboard", editors, playout.controlSoundboard);
 router.get("/streams", staff, playout.streams);
 
 // Phase 3 transport controls (JWT-protected).

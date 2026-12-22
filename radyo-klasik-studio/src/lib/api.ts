@@ -27,6 +27,7 @@ import type {
   StationSettings,
   PlayoutStatus,
   MusicDeck,
+  PlayingJingle,
   DeckAction,
   QueueItem,
   QueueState,
@@ -291,6 +292,17 @@ export function getDeck(signal?: AbortSignal): Promise<MusicDeck | null> {
   return apiFetch("/api/v1/playout/deck", { signal });
 }
 
+export function getSoundboard(signal?: AbortSignal): Promise<PlayingJingle | null> {
+  return apiFetch("/api/v1/playout/soundboard", { signal });
+}
+
+export function controlSoundboard(body:
+  | { action: "play"; trackId: string; volume: number }
+  | { action: "stop"; key: number }
+): Promise<PlayingJingle | null> {
+  return apiFetch("/api/v1/playout/soundboard", { method: "POST", body });
+}
+
 export function controlDeck(key: number, action: DeckAction): Promise<MusicDeck | null> {
   return apiFetch("/api/v1/playout/deck", { method: "POST", body: { key, ...action } });
 }
@@ -433,6 +445,9 @@ export function listEpisodes(showId: string): Promise<{ items: Episode[] }> {
 export type SlotInput = Partial<
   Pick<
     ScheduleSlot,
+    | "autoRecord"
+    | "recordBefore"
+    | "recordAfter"
     | "title"
     | "showId"
     | "playlistId"

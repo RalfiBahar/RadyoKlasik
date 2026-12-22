@@ -20,6 +20,10 @@ const ScheduleSlot = sequelize.define(
     startMinute: { type: DataTypes.INTEGER, allowNull: false },
     durationMinutes: { type: DataTypes.INTEGER, allowNull: false },
     shuffle: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+    autoRecord: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: false },
+    recordBefore: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    recordAfter: { type: DataTypes.INTEGER, allowNull: false, defaultValue: 0 },
+    lastRecordingKey: { type: DataTypes.STRING, allowNull: true },
     color: { type: DataTypes.STRING, allowNull: true },
   },
   { timestamps: true }

@@ -254,6 +254,7 @@ def deck_status(viewer) =
     active = deck_id() != "" and (deck_paused() or deck.is_ready()),
     paused = deck_paused(),
     duration = deck_length(),
+    crossfade = crossfade_dur,
     transitioning = buffer > 0.,
     position = if deck_cue() >= 0. then deck_cue() else max(0., deck.elapsed() + deck_offset() - buffer) end
   })
@@ -550,6 +551,66 @@ server.register(
 # normalization (already applied upstream) does NOT clobber this master gain.
 music = amplify(id="music_gain", override=null(), {music_gain()}, music)
 
+# Soundboard clips run on their own source after the music pause gate. They
+# never consume a song request or replace the deck or listener metadata.
+pads = request.queue(id="jingles", interactive=false, timeout=3.)
+pad_key = ref(0)
+pad_id = ref("")
+pad_level = ref(0.)
+pad_requested = ref(0.)
+pad_started = ref(false)
+pads.on_track(fun(_) -> pad_started := true)
+
+def pad_busy() =
+  pads.is_ready() or (not pad_started() and time() - pad_requested() < 3.)
+end
+
+def pad_status(_) =
+  busy = pad_busy() and pad_level() > 0.
+  json.stringify({
+    active = busy, key = pad_key(), trackId = pad_id(),
+    playing = busy and pad_started(),
+    remaining = if busy and pad_started() then max(0., pads.remaining()) else 0. end
+  })
+end
+
+def pad_play(args) =
+  parts = string.split(separator=" ", args)
+  id = list.nth(default="", parts, 0)
+  level = float_of_string(default=0., list.nth(default="", parts, 1))
+  filename = list.nth(default="", parts, 2)
+  if pad_busy() then
+    "busy"
+  elsif id == "" or level <= 0. or not file.exists(filename) then
+    "unavailable"
+  else
+    pad_id := id
+    pad_key := int_of_float(time() * 1000.)
+    pad_started := false
+    pad_requested := time()
+    pad_level := level
+    pads.push.uri(filename)
+    pad_status("")
+  end
+end
+
+def pad_stop(arg) =
+  if int_of_string(default=0, arg) != pad_key() then
+    "stale"
+  else
+    pad_level := 0.
+    pads.set_queue([])
+    if pads.is_ready() then pads.skip() end
+    pad_status("")
+  end
+end
+
+server.register(namespace="soundboard", "play", pad_play)
+server.register(namespace="soundboard", "stop", pad_stop)
+server.register(namespace="soundboard", "status", pad_status)
+pad_audio = amplify(override=null(), {pad_level()}, pads)
+pad_audio = metadata.map(update=false, strip=true, fun(_) -> [], pad_audio)
+
 # Live mix (voice-over ducking). While the mic SOURCE is connected the music bed
 # ramps down to `live_duck` (portion of music amplitude kept) over `live_fade`
 # seconds, and ramps back to full when it drops. The mic is mixed at unity.
@@ -576,7 +637,19 @@ def duck_gain() =
 end
 music = amplify(id="duck", override=null(), duck_gain, music)
 
-radio = add(id="live_mix", normalize=false, [music, live])
+# Duck only the bed while a clip plays. Leave the voice audible even during
+# full takeover, and ramp smoothly back to the existing mic duck level.
+pad_duck = ref(1.)
+def pad_music_gain() =
+  cur = pad_duck()
+  frame = settings.frame.duration()
+  next = if pads.is_ready() and pad_level() > 0. then max(0.3, cur - frame / 0.12)
+         else min(1., cur + frame / 0.35) end
+  pad_duck := next
+  next
+end
+music = amplify(override=null(), pad_music_gain, music)
+radio = add(id="live_mix", normalize=false, [music, live, pad_audio])
 radio = mksafe(radio)
 
 # --- Outputs (Phase 9: multi-bitrate + HLS) -------------------------------

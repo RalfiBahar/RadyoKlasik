@@ -85,6 +85,7 @@ export interface NowPlaying {
 }
 
 export interface MusicDeck extends NowPlaying {
+  crossfade?: number;
   key: number;
   trackId: string;
   position: number;
@@ -94,6 +95,14 @@ export interface MusicDeck extends NowPlaying {
 }
 
 export type DeckAction = { action: "pause" | "resume" } | { action: "seek"; position: number };
+
+export interface PlayingJingle {
+  key: number;
+  trackId: string;
+  title: string;
+  playing: boolean;
+  remaining: number;
+}
 
 export interface QueueState {
   nowPlaying: NowPlaying | null;
@@ -183,6 +192,9 @@ export interface Episode {
 
 export interface ScheduleSlot {
   id: string;
+  autoRecord: boolean;
+  recordBefore: number;
+  recordAfter: number;
   title: string | null;
   showId: string | null;
   showTitle: string | null;
@@ -197,7 +209,9 @@ export interface ScheduleSlot {
 }
 
 export interface ScheduleNow {
+  next?: { slotId: string; title: string; startsAt: string } | null;
   active: {
+    autoRecord?: boolean;
     slotId: string;
     title: string;
     showId: string | null;
@@ -338,6 +352,7 @@ export interface RecordingStorageStats {
 
 export interface RecorderStatus {
   recording: boolean;
+  scheduled?: { slotId: string; key: string; endsAt: string } | null;
   startedAt: string | null;
   elapsedSec: number;
   title: string | null;

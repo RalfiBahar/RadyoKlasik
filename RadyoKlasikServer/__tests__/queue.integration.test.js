@@ -98,6 +98,64 @@ beforeEach(async () => {
   await autopilot.set(true);
 });
 
+describe("live jingle soundboard", () => {
+  const endpoint = "/api/v1/playout/soundboard";
+  const send = (payload, auth = AUTH) => request(app).post(endpoint).set("Authorization", auth).send(payload);
+
+  test("plays only a library jingle at the requested level, without touching the queue", async () => {
+    const pad = await makeTrack("Studio ID");
+    try {
+      await pad.update({ type: "jingle" });
+      const state = { active: true, trackId: pad.id, key: 42, playing: true, remaining: 3 };
+      const payload = { action: "play", trackId: pad.id, volume: 0.75 };
+      liquidsoap.command.mockResolvedValueOnce(JSON.stringify(state));
+      const played = await send(payload).expect(200);
+      expect(played.body).toMatchObject({ ...state, title: pad.title });
+      expect(liquidsoap.command).toHaveBeenLastCalledWith(
+        `soundboard.play ${pad.id} 0.7500 ${path.resolve(process.env.MEDIA_DIR, pad.filePath)}`
+      );
+      liquidsoap.command.mockResolvedValueOnce("busy");
+      await send(payload).expect(409);
+      liquidsoap.command.mockResolvedValueOnce("stale");
+      await send({ action: "stop", key: 41 }).expect(409);
+      liquidsoap.command.mockResolvedValueOnce('{"active":false}');
+      expect((await send({ action: "stop", key: 42 }).expect(200)).body).toBeNull();
+      expect(liquidsoap.command).toHaveBeenLastCalledWith("soundboard.stop 42");
+      expect(liquidsoap.pushRequest).not.toHaveBeenCalled();
+      expect(await QueueItem.count()).toBe(0);
+    } finally {
+      await pad.destroy();
+    }
+  });
+
+  test("refuses songs, arbitrary filenames, invalid levels, and listener tokens before sending a command", async () => {
+    liquidsoap.command.mockClear();
+    const play = { action: "play", trackId: trackA.id };
+    await send(play).expect(404);
+    await send({ ...play, trackId: "tracks/made-up.mp3" }).expect(400);
+    await send({ ...play, volume: 1.5 }).expect(400);
+    await send({ action: "stop" }).expect(400);
+    const listener = "Bearer " + jwt.sign({}, process.env.SECRET_KEY);
+    expect([401, 403]).toContain((await send(play, listener)).status);
+    expect(liquidsoap.command).not.toHaveBeenCalled();
+  });
+
+  test("reports unavailable mixer status and prevents other DJs from taking over a live session", async () => {
+    liquidsoap.command.mockRejectedValueOnce(new Error("offline"));
+    await request(app).get(endpoint).set("Authorization", AUTH).expect(502);
+    const live = require("../services/liveSession");
+    const active = jest.spyOn(live, "isActive").mockReturnValue(true);
+    const control = jest.spyOn(live, "canControl").mockReturnValue(false);
+    try {
+      await send({ action: "stop", key: 23 }).expect(403);
+      await send({ action: "play", trackId: trackA.id }).expect(403);
+    } finally {
+      active.mockRestore();
+      control.mockRestore();
+    }
+  });
+});
+
 describe("auth", () => {
   test("GET /api/v1/queue requires a JWT", async () => {
     const res = await request(app).get("/api/v1/queue");

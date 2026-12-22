@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { getRecorder, getScheduleNow, startRecorder, stopRecorder } from "@/lib/api";
 import type { ArtworkItem, RecorderStatus } from "@/lib/types";
 import { formatClock } from "@/lib/format";
+import { stationTime } from "@/lib/schedule";
 import { Badge, ErrorText, Field } from "@/components/ui";
 import ArtworkPicker from "./ArtworkPicker";
 
@@ -25,6 +26,7 @@ export default function RecorderCard({
   const [artist, setArtist] = useState("");
   const [artwork, setArtwork] = useState<string | null>(null);
   const [showTitle, setShowTitle] = useState<string | null>(null);
+  const [timezone, setTimezone] = useState("Europe/Istanbul");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [now, setNow] = useState(Date.now());
@@ -65,7 +67,10 @@ export default function RecorderCard({
 
   useEffect(() => {
     getScheduleNow()
-      .then((n) => setShowTitle(n.active ? n.active.showTitle || n.active.title : null))
+      .then((n) => {
+        setTimezone(n.timezone);
+        setShowTitle(n.active ? n.active.showTitle || n.active.title : null);
+      })
       .catch(() => {});
   }, []);
 
@@ -121,8 +126,9 @@ export default function RecorderCard({
       {recording ? (
         <p className="text-sm text-slate-300">
           Recording <span className="font-semibold text-slate-100">{status?.title}</span>
-          {status?.startedBy ? ` · started by ${status.startedBy}` : ""}. It stops automatically after{" "}
-          {status?.maxHours} hours.
+          {status?.scheduled
+            ? ` · Scheduled to stop at ${stationTime(status.scheduled.endsAt, timezone)} station time. Stopping early ends this occurrence.`
+            : `${status?.startedBy ? " · started by " + status.startedBy : ""}. It stops automatically after ${status?.maxHours} hours.`}
         </p>
       ) : (
         <>

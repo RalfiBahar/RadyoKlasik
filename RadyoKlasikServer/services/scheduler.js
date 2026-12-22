@@ -105,9 +105,87 @@ function minutesUntilStart(slot, now, timeZone) {
   return diff;
 }
 
+function titleFor(slot) {
+  return slot.title || slot.show?.title || slot.playlist?.name || "Scheduled block";
+}
+
+// Resolve both sides of a weekly boundary. A Sunday show can still be
+// recording on Monday, or a Monday recording may start on Sunday night.
+function planSlots(slots, now, timeZone) {
+  const local = localParts(now, timeZone);
+  const minute = Math.floor(now.getTime() / 60000) * 60000;
+  const windows = [];
+  let next = null;
+  for (const slot of slots) {
+    const days = slot.date ? dayDiff(local.date, slot.date) : (slot.dayOfWeek - local.dayOfWeek + 7) % 7;
+    const offset = days * MINUTES_PER_DAY + slot.startMinute - local.minute;
+    const future = offset > 0 ? offset : slot.date ? null : offset + MINUTES_PER_WEEK;
+    if (future !== null && (!next || future < next.future ||
+        (future === next.future && slot.date && !next.slot.date))) next = { slot, future };
+    if (!slot.autoRecord) continue;
+    const relative = !slot.date && offset > slot.recordBefore ? offset - MINUTES_PER_WEEK : offset;
+    if (relative > slot.recordBefore || relative + slot.durationMinutes + slot.recordAfter <= 0) continue;
+    const start = minute + relative * 60000;
+    const end = start + slot.durationMinutes * 60000;
+    const date = new Date(Date.parse(local.date) +
+      Math.floor((local.minute + relative) / MINUTES_PER_DAY) * 86400000).toISOString().slice(0, 10);
+    windows.push({
+      slot, start, end, key: `${date}/${slot.startMinute}`,
+      endsAt: new Date(end + slot.recordAfter * 60000).toISOString(),
+    });
+  }
+  return {
+    windows,
+    next: next && {
+      slotId: next.slot.id,
+      title: titleFor(next.slot),
+      startsAt: new Date(minute + next.future * 60000).toISOString(),
+    },
+  };
+}
+
+// A manual capture always owns the shared recorder. Prefer the show on air
+// over padding from an adjacent show. Never start a new file just for a tail.
+async function syncRecording(windows, activeId, now, recorder) {
+  const status = recorder.status();
+  if (status.recording && !status.scheduled) return;
+  const current = status.scheduled && windows.find(w =>
+    w.slot.id === status.scheduled.slotId && w.key === status.scheduled.key);
+  const due = windows.filter(w => w.slot.lastRecordingKey !== w.key && w.end > now &&
+    (w.start > now || w.slot.id === activeId))
+    .sort((a, b) => a.start - b.start || Number(!!b.slot.date) - Number(!!a.slot.date))[0];
+  if (current && (current.end > now || !due || due.start > now)) {
+    recorder.adjustScheduledEnd(current.endsAt);
+    return;
+  }
+  if (status.scheduled) recorder.stop();
+  if (!due) return;
+  const { slot, key, endsAt } = due;
+  let marked;
+  recorder.start({
+    title: titleFor(slot),
+    startedBy: "Schedule",
+    scheduled: { slotId: slot.id, key, endsAt },
+    async onInterrupted() {
+      // Let an unavailable stream retry on a later tick. A delayed exit
+      // must not undo the marker for a different occurrence.
+      await marked;
+      await models().ScheduleSlot.update({ lastRecordingKey: null }, {
+        where: { id: slot.id, lastRecordingKey: key }, silent: true,
+      });
+    },
+  });
+  // Keep an early manual stop effective across ticks and API restarts. A
+  // different date (including the next weekly occurrence) gets a fresh key.
+  marked = slot.update({ lastRecordingKey: key }, { silent: true, fields: ["lastRecordingKey"] });
+  await marked;
+}
+
 // --- Runtime state ---------------------------------------------------------
 
 let active = null; // { slot (plain), show, playlistId, endsAt }
+let upcoming = null;
+let pending = Promise.resolve();
 let timer = null;
 
 function models() {
@@ -130,7 +208,14 @@ async function loadSlots() {
 
 // Re-resolve the active slot. Rebuilds the AutoDJ plan + notifies the studio
 // when it changed. Returns the active descriptor (or null).
-async function refresh(now = new Date()) {
+function refresh(now) {
+  // An edit and a timed refresh must not start the same occurrence twice.
+  const task = pending.then(() => resolveSchedule(now || new Date()));
+  pending = task.catch(() => {});
+  return task;
+}
+
+async function resolveSchedule(now) {
   let slots;
   try {
     slots = await loadSlots();
@@ -138,7 +223,9 @@ async function refresh(now = new Date()) {
     logger.warn("scheduler.refresh: load failed", { error: String(err) });
     return active;
   }
-  const found = resolveActive(slots, now, settings.get("timezone"));
+  const timezone = settings.get("timezone");
+  const found = resolveActive(slots, now, timezone);
+  const plan = planSlots(slots, now, timezone);
   const next = found
     ? {
         slot: found.slot,
@@ -149,10 +236,15 @@ async function refresh(now = new Date()) {
       }
     : null;
 
-  const prevKey = active ? `${active.slot.id}:${active.playlistId}` : null;
-  const nextKey = next ? `${next.slot.id}:${next.playlistId}` : null;
+  const previous = JSON.stringify(getNow());
   active = next;
-  if (prevKey !== nextKey) {
+  upcoming = plan.next;
+  try {
+    await syncRecording(plan.windows, active?.slot.id, now.getTime(), require("./recorder"));
+  } catch (err) {
+    logger.error("Scheduled recording failed", { error: String(err) });
+  }
+  if (previous !== JSON.stringify(getNow())) {
     logger.info("schedule: active slot changed", {
       slot: next ? next.slot.id : null,
       title: next ? describe(next).title : null,
@@ -178,11 +270,8 @@ function describe(a) {
   if (!a) return null;
   return {
     slotId: a.slot.id,
-    title:
-      a.slot.title ||
-      (a.show && a.show.title) ||
-      (a.slot.playlist && a.slot.playlist.name) ||
-      "Scheduled block",
+    title: titleFor(a.slot),
+    autoRecord: !!a.slot.autoRecord,
     showId: a.show ? a.show.id : null,
     showTitle: a.show ? a.show.title : null,
     playlistId: a.playlistId,
@@ -192,7 +281,7 @@ function describe(a) {
 }
 
 function getNow() {
-  return { active: describe(active), timezone: settings.get("timezone") };
+  return { active: describe(active), next: upcoming, timezone: settings.get("timezone") };
 }
 
 function getActive() {
@@ -283,13 +372,18 @@ async function liveAccess(user, now = new Date()) {
 
 function start(intervalMs = Number(process.env.SCHEDULER_TICK_MS || 15000)) {
   if (timer) return;
-  refresh().catch(() => {});
-  timer = setInterval(() => refresh().catch(() => {}), intervalMs);
-  if (timer.unref) timer.unref();
+  function tick() {
+    // Slot boundaries are whole minutes. Wake up at the boundary even if
+    // the API came up partway through a minute.
+    timer = setTimeout(tick, Math.min(intervalMs, 60000 - Date.now() % 60000));
+    timer.unref?.();
+    refresh().catch(err => logger.warn("Schedule tick failed", { error: String(err) }));
+  }
+  tick();
 }
 
 function stop() {
-  if (timer) clearInterval(timer);
+  if (timer) clearTimeout(timer);
   timer = null;
 }
 
@@ -304,6 +398,8 @@ module.exports = {
   minutesIntoSlot,
   resolveActive,
   minutesUntilStart,
+  planSlots,
+  syncRecording,
   // runtime
   refresh,
   getNow,

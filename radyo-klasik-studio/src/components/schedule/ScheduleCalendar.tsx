@@ -170,6 +170,7 @@ export default function ScheduleCalendar({
                     >
                       <div className="truncate font-semibold">
                         {seg.continued ? "↳ " : ""}
+                        {slot.autoRecord && <span className="mr-1 text-red-600" title="Scheduled recording">● REC</span>}
                         {label}
                       </div>
                       {height > 26 && (

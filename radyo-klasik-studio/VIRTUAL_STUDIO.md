@@ -46,9 +46,22 @@ Adjusting the lead moves only the headphones and amber cue. Pausing holds the ex
 
 1. In the library, choose **+ Add** to queue songs. **Play next** puts a song first in line. **Skip** advances immediately. Keep **Autoplay** on for automatic music when your queue runs out. Turning it off allows the current and queued music to finish and can leave silence.
 2. Turn on **Deck Out**. Set **Autofeed** on to speak over music. The music stays lower while the mic is connected, including between sentences. **Duck level** sets how much music remains. With **Autofeed** off, only the mic goes out and the song keeps advancing behind it.
-3. To save the programme, start the recorder before your introduction. Click the microphone, grant browser access and check **LIVE** and the mic meter. Keep the studio open while speaking. Navigating away releases the microphone.
+3. To save the programme, check for **AUTO REC** or start the recorder before your introduction. Click the microphone, grant browser access and check **LIVE** and the mic meter. Keep the studio open while speaking. Navigating away releases the microphone.
 4. For a speech break without music, open the mic first and choose **Pause music**. To bring music back underneath your voice, use **Autofeed** on and **Resume music**. Closing the mic also releases a paused song.
-5. Finish your sign-off, leave a short tail, turn the mic off and check that the music is back. Stop the recorder. Switch to **Listen** to check the broadcast after its buffer catches up.
+5. Finish your sign-off, leave a short tail, turn the mic off and check that the music is back. Stop a manual recording or let **AUTO REC** finish. Switch to **Listen** to check the broadcast after its buffer catches up.
+
+## Time the next break
+
+Open **Next**. Each row estimates when a track starts and finishes in station time. Crossfades overlap the end of one track with the start of the next. **Queued** adds the full lengths of requested tracks. **Requests finish** accounts for the current playhead and those overlaps. The AutoDJ rows show what could follow the requests.
+
+If the requests run into the next slot, **Over by** tells you how much to trim. Remove a request or choose a shorter track. The warning leaves playback alone. The clock updates after a seek or queue change. Estimates disappear while music is paused and stop at the first unknown duration. Leave a little room for transitions and your sign-off.
+
+## Play a jingle over a song
+
+1. Upload a short clip in **Media Library** and set its type to **Jingle**. The same clips are available to AutoDJ when automatic jingles are enabled under **Scheduling**.
+2. To audition it privately, use the headphones in **Station library**. In **Virtual Studio**, open **Jingle soundboard** and set the volume before playing. The default is 80%.
+3. **Tapping a pad broadcasts the clip immediately.** The music dips while the jingle plays. The song keeps its place in the queue and continues playing, or stays paused if you paused it. You can talk over the jingle.
+4. Watch the countdown or press **Stop jingle** to cut only the clip. One pad can play at a time. **Listen** and the saved programme include the jingle. **Deck Out** plays only the song.
 
 ## Pause and move within a song
 
@@ -60,6 +73,17 @@ Adjusting the lead moves only the headphones and amber cue. Pausing holds the ex
 - If the mic disconnects, the music resumes. With no mic, the station also resumes after a minute without an admin or DJ studio checking in. Resume deliberately before leaving the studio.
 
 ## Record the broadcast
+
+### Schedule a recording
+
+1. As an admin, open **Scheduling**. Create or edit a show or playlist block. Choose the station date and time and select **Every week** or **One time**.
+2. Enable **Record automatically**. **Start early** and **End late** each accept 0–30 whole minutes. Check the full recording window, including padding, against the station limit of six hours by default. Save and look for **REC** on the calendar.
+3. The server records the station mix with the panel closed. Go live separately if you want to speak. During capture, open **AUTO REC** to see the planned stop time. **Stop & save** ends this occurrence early. A weekly slot is still armed for next week.
+4. Find the file under **Recordings** by the slot, show or playlist title. Verify the start and end before sharing it.
+
+There is one recorder. A manual recording already in progress takes priority. If it ends during the show, the scheduler can capture the remaining portion. Avoid overlapping shows. For back-to-back recordings the show boundary takes priority over overlapping padding. Disabling automatic recording or deleting the slot stops its active capture.
+
+### Record manually
 
 1. As an admin or DJ, open **Recorder** at the top of Virtual Studio. Set the title, subtitle and artwork. Choose **Start recording** and check that the red **REC** timer is moving.
 2. Close the dialog. The shared station recorder keeps capturing the mixed MP3 feed, including music, voice, jumps and any silence. Your headphone volume and monitor selection have no effect on the file.

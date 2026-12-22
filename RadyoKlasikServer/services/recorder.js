@@ -71,13 +71,14 @@ function status() {
     artist: current ? current.artist : null,
     artwork: current ? current.artwork : null,
     startedBy: current ? current.startedBy : null,
+    scheduled: current?.scheduled || null,
     maxHours: MAX_HOURS,
     last: lastResult,
   };
 }
 
 // Start recording. Throws { code: "BUSY" } if one is already running.
-function start({ title, artist, album = "", artwork, startedBy = null } = {}) {
+function start({ title, artist, album = "", artwork, startedBy = null, scheduled = null, onInterrupted } = {}) {
   if (current) {
     const err = new Error("Recording already in progress");
     err.code = "BUSY";
@@ -95,6 +96,7 @@ function start({ title, artist, album = "", artwork, startedBy = null } = {}) {
     album,
     artwork: artwork || null,
     startedBy,
+    scheduled,
   };
   const job = current;
 
@@ -140,25 +142,50 @@ function start({ title, artist, album = "", artwork, startedBy = null } = {}) {
     }
   });
 
-  proc.on("exit", () => {
-    if (current === job) current = null;
-    clearTimeout(maxTimer);
+  proc.on("error", (err) => {
+    lastResult = { ok: false, error: err.message, at: new Date().toISOString() };
+    logger.error("Recording process failed", { error: err.message });
+  });
+  proc.on("close", async () => {
+    // A previous recording can finish saving after the next one started.
+    if (current === job) {
+      current = null;
+      clearTimeout(maxTimer);
+      // stop() detaches the job first. Only an unexpected worker exit
+      // (e.g. Icecast was still starting) should allow another attempt.
+      try {
+        await onInterrupted?.();
+      } catch (err) {
+        logger.error("Could not rearm interrupted recording", { error: String(err) });
+      }
+    }
     broadcast();
   });
 
-  // Safety net: a forgotten recorder would fill the disk.
-  clearTimeout(maxTimer);
-  maxTimer = setTimeout(() => {
-    if (current === job) {
-      logger.warn("Recording hit the maximum length; stopping", { hours: MAX_HOURS });
-      stop();
-    }
-  }, MAX_HOURS * 3600 * 1000);
-  if (maxTimer.unref) maxTimer.unref();
+  armStop(job);
 
   logger.info("Recording started", { title: current.title, startedBy });
   broadcast();
   return status();
+}
+
+// A scheduled stop survives a missed scheduler tick or a database outage.
+// Always retain the recorder's safety limit, including after a slot edit.
+function armStop(job) {
+  const limit = job.startedAt.getTime() + MAX_HOURS * 3600000;
+  const until = job.scheduled ? Math.min(limit, Date.parse(job.scheduled.endsAt)) : limit;
+  clearTimeout(maxTimer);
+  maxTimer = setTimeout(() => {
+    if (current === job) stop();
+  }, Math.max(0, until - Date.now()));
+  maxTimer.unref?.();
+}
+
+function adjustScheduledEnd(endsAt) {
+  if (!current?.scheduled || current.scheduled.endsAt === endsAt) return;
+  current.scheduled.endsAt = endsAt;
+  armStop(current);
+  broadcast();
 }
 
 // Ask record.js to stop; the file is finalized + saved asynchronously.
@@ -168,7 +195,9 @@ function stop() {
     err.code = "IDLE";
     throw err;
   }
-  current.proc.send("stop");
+  if (current.proc.connected) current.proc.send("stop", err => {
+    if (err) logger.warn("Recording process already closed", { error: err.message });
+  });
   current = null; // matches the legacy route: idle as soon as stop is sent
   clearTimeout(maxTimer);
   broadcast();
@@ -180,6 +209,7 @@ module.exports = {
   stop,
   status,
   isRecording,
+  adjustScheduledEnd,
   recordStreamUrl,
   addMetadata,
   RECORDINGS_DIR,

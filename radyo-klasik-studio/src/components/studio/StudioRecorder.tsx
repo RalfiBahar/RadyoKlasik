@@ -32,7 +32,7 @@ export default function StudioRecorder({ status }: { status: RecorderStatus | nu
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        {recording ? `● REC ${formatClock(elapsed)}` : "● Recorder"}
+        {recording ? `● ${status.scheduled ? "AUTO " : ""}REC ${formatClock(elapsed)}` : "● Recorder"}
       </button>
       {open && (
         <Modal title="Studio recording" wide onClose={() => setOpen(false)}>

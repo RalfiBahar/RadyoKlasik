@@ -18,6 +18,7 @@ import LibraryBrowser from "./LibraryBrowser";
 import QueuePanel from "./QueuePanel";
 import ChatFeed from "@/components/chat/ChatFeed";
 import StudioRecorder from "./StudioRecorder";
+import Soundboard from "./Soundboard";
 
 export default function StudioConsole() {
   const { token, role, name } = useAuth();
@@ -177,6 +178,7 @@ export default function StudioConsole() {
             </div>
           </div>
 
+          {canControl && <Soundboard blocked={access && !access.allowed ? access.reason || "Outside your live window" : null} />}
           <div className="grid gap-4 md:grid-cols-2">
             <MicControl
               studio={studio}
@@ -224,6 +226,8 @@ export default function StudioConsole() {
               <ChatFeed compact senderDefault={role === "dj" ? name || "" : ""} />
             ) : (
               <QueuePanel
+                deck={deck}
+                schedule={schedule}
                 items={queue?.items ?? []}
                 autodjItems={queue?.autodj?.items ?? []}
                 autopilot={queue?.autodj?.enabled ?? !!status?.autopilot}
