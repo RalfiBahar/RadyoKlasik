@@ -15,11 +15,17 @@ docker compose up -d caddy
 
 Open [the panel](http://api.localhost/panel). The bootstrap admin uses `ADMIN_USERNAME` and `ADMIN_PASSWORD` from the API environment. See [operations](../infra/OPERATIONS.md) for server deployment.
 
-For a local Next.js development server, copy `.env.example` to `.env.local` if the file does not already exist. In this directory run `npm ci` and `npm run dev`, then open [the development panel](http://localhost:3001/panel). REST and media requests use `STUDIO_API_URL`. The browser connects to `/ws/studio` and `/ws/ingest` through `NEXT_PUBLIC_WS_URL` or the page host.
+For a local Next.js development server, copy `.env.example` to `.env.local` if the file does not already exist. In this directory run `npm ci` and `npm run dev`, then open [the development panel](http://localhost:3001/panel). REST and media requests use `STUDIO_API_URL`. The browser connects to `/ws/studio`, `/ws/ingest` and `/ws/calibrate` through `NEXT_PUBLIC_WS_URL` or the page host.
+
+Calibration needs the matching API, studio and Liquidsoap script. The API sends generated audio through the live encoder settings to a separate internal input on port 18006 at `/timing`. Keep that port private. Liquidsoap measures the pulses and discards the audio. Only the live input connects to the station mix. If upgrading a running station, reload Liquidsoap between shows.
 
 ## Broadcasting
 
 See the [Virtual Studio DJ guide](./VIRTUAL_STUDIO.md) for timing a voice-over, cueing a song and recording a live programme.
+
+- **Private mic check** lets you check input level, listen to a local sample and select the microphone for your next live session.
+- **Calibrate lead** measures the browser-to-mixer path and suggests a Deck Out setting. Applying it is optional.
+- **Preview** in Station library plays a track locally with its own seek and volume controls.
 
 - **Autoplay** controls the station's automated rotation. **Autofeed** selects how the microphone mixes with music. On gives voice-over with ducking. Off gives a full takeover when the mic connects.
 - **Deck Out** plays the current library file 1.65 seconds ahead by default. The amber cue follows that lead. Each DJ can adjust the timing in this browser from 0 to 4 seconds in 50 ms steps. **Listen** plays the buffered public broadcast including the microphone. Use headphones.
@@ -35,6 +41,7 @@ Run `npm test`, `npm run lint` and `npm run build`. For the following checks, us
 | Section | Check |
 | --- | --- |
 | Dashboard | Compare now-playing, recent tracks and stream address with the API and Icecast. |
+| Private studio audio | Check mic permission denial, device selection, sample playback and release. Calibrate, cancel, retry, apply and reload. Seek and switch previews, then confirm the monitor comes back. Check that these actions leave the queue and live session alone and that private test tones are absent from the listener feed. |
 | Virtual Studio | Queue, play next, reorder, remove, skip, toggle AutoDJ and listen on all three qualities. Check Deck Out and the recorded mix while pausing, seeking in both directions, and resuming with a live mic. Check playback after silence, stale track changes, both mic modes, navigation and disconnect recovery. |
 | Media Library | Upload and preview a test file. Change its tags and cover, search and filter, then bulk-edit and delete test tracks. |
 | Playlists | Create, rename, add tracks, reorder, remove and delete. |

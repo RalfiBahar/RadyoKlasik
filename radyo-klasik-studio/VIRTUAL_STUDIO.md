@@ -2,6 +2,20 @@
 
 Open **Virtual Studio** and put on headphones. On the local stack, use the [studio](http://api.localhost/panel/studio) and [MP3 stream](http://stream.localhost/stream). These addresses control and play the local station. Check which station you are connected to before a show.
 
+## Before going live
+
+1. In **Microphone**, open **Private mic check** and allow browser access. Choose your input, speak at show volume and watch the peak meter. Lower the input if it turns red. This meter reads the microphone before the station applies **Mic gain**.
+2. Choose **Record a 5 s sample**. Play it back and check for noise or distortion. You can stop early or record again. The sample stays in this tab. Closing the check releases the microphone and discards the sample.
+3. Choose **Use this input** to remember the device for your next live session in this browser. **Close** keeps the previous choice. Neither button goes live. If you unplug the saved mic, open the check and select another one.
+4. Under **Monitor**, choose **Calibrate lead**. Keep the tab open for about eight seconds. The browser sends four generated pulses through a private mixer input. Calibration uses no microphone audio and the tones never enter the broadcast. Only one DJ can measure at a time.
+5. Review **Suggested lead**. The spread shows how far apart the four delay readings were. Choose **Use** to apply the median rounded to 0.05 seconds, or **Dismiss** to keep your setting. If the readings vary by more than 0.15 seconds, retry on a stable connection. The test estimates the audio path to the mixer. It cannot measure your physical headphones, mic or reaction time. Check the result in a rehearsal recording.
+
+### Preview a song privately
+
+In **Station library**, click the headphones beside a track. Use the preview’s own play, pause, position and volume controls. Selecting another track replaces the preview. **Stop preview** or reaching the end restores the monitor. Starting a mic check closes the preview and mutes the monitor until the check is closed.
+
+Previewing, seeking in the preview and calibrating leave the on-air song and queue untouched. Use **+ Add** or **Play next** when you want the song to air. Wear headphones so an open live mic cannot pick up sound from your speakers.
+
 ## What you hear
 
 | Control | What reaches your headphones | When to use it |

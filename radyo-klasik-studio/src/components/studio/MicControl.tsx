@@ -7,8 +7,10 @@ import {
   stopStudioSession,
 } from "@/lib/api";
 import { captureMic, connectIngest, type IngestControl } from "@/lib/mic";
+import { decodeJwt } from "@/lib/token";
 import type { LiveAccess, StudioMode, StudioState } from "@/lib/types";
 import { Toggle } from "./TransportControls";
+import MicCheck from "./MicCheck";
 
 // Turning the mic on captures audio, reserves a live session, then streams
 // over /ws/ingest. Autofeed ON = voice-over (music ducks under the
@@ -20,6 +22,7 @@ export default function MicControl({
   onChanged,
   canOverride = false,
   onMicActive,
+  onChecking,
 }: {
   studio: StudioState | null;
   token: string | null;
@@ -28,7 +31,42 @@ export default function MicControl({
   onChanged?: () => void;
   canOverride?: boolean;
   onMicActive?: (open: boolean) => void;
+  onChecking?: (open: boolean) => void;
 }) {
+  const account = token && decodeJwt(token)?.sub;
+  const inputKey = account ? `rk_studio_input:${account}` : null;
+  const [checking, setChecking] = useState(false);
+  const [device, setDevice] = useState("");
+  const [inputLabel, setInputLabel] = useState("");
+  useEffect(() => {
+    let id = "";
+    try {
+      if (inputKey) id = localStorage.getItem(inputKey) || "";
+    } catch {
+      // Private browsing can disable device preference storage.
+    }
+    setDevice(id);
+    setInputLabel(id ? "Saved microphone" : "");
+  }, [inputKey]);
+
+  function check(open: boolean) {
+    setChecking(open);
+    onChecking?.(open);
+  }
+
+  function saveInput(id: string, label: string) {
+    setDevice(id);
+    setInputLabel(label);
+    try {
+      if (inputKey && id) localStorage.setItem(inputKey, id);
+      else if (inputKey) localStorage.removeItem(inputKey);
+    } catch {
+      // The selection still works for this tab.
+    }
+    setError(null);
+    check(false);
+  }
+
   const [localId, setLocalId] = useState<string | null>(null);
   const active = !!localId || (!!studio && studio.state !== "idle");
   const remote = active && !localId;
@@ -99,12 +137,14 @@ export default function MicControl({
       setPhase("permission");
       let stream: MediaStream;
       try {
-        stream = await captureMic();
+        stream = await captureMic(device || undefined);
       } catch (err) {
         const name = err instanceof DOMException ? err.name : "";
         throw new Error(
           name === "NotAllowedError"
             ? "Microphone access was blocked. Allow it in the browser's site settings and try again."
+            : device && (name === "OverconstrainedError" || name === "NotFoundError")
+              ? "Saved microphone unavailable. Choose another input in Private mic check."
             : name === "NotFoundError"
               ? "No microphone found."
               : err instanceof Error
@@ -237,7 +277,7 @@ export default function MicControl({
         </div>
         <button
           onClick={toggleMic}
-          disabled={busy || blocked || (remote && !canOverride)}
+          disabled={busy || checking || blocked || (remote && !canOverride)}
           title={blocked ? access?.reason ?? undefined : undefined}
           aria-label={remote ? "End remote live session" : active ? "Turn microphone off" : "Turn microphone on"}
           aria-pressed={active}
@@ -248,6 +288,18 @@ export default function MicControl({
           {active ? "■" : "🎙"}
         </button>
       </div>
+
+      {!localId && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <button className="btn-ghost px-2 py-1 text-xs" disabled={busy} onClick={() => check(true)}>
+            Private mic check
+          </button>
+          <span className="min-w-0 flex-1 truncate text-right text-xs text-slate-400" title={inputLabel}>
+            {inputLabel || "System default"}
+          </span>
+        </div>
+      )}
+      {checking && <MicCheck initialDevice={device} onUse={saveInput} onClose={() => check(false)} />}
 
       {/* Mic level meter (from studio:state levels). */}
       <div>

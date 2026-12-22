@@ -21,12 +21,12 @@ const logger = require("../logger");
 
 const FFMPEG = process.env.FFMPEG_PATH || "ffmpeg";
 
-function harborUrl() {
+function harborUrl(timing = false) {
   const host = process.env.LIQUIDSOAP_HOST || "liquidsoap";
-  const port = process.env.LIVE_HARBOR_PORT || 8005;
+  const port = timing ? 18006 : process.env.LIVE_HARBOR_PORT || 8005;
   const user = process.env.LIVE_HARBOR_USER || "source";
   const password = process.env.LIVE_HARBOR_PASSWORD || "hackme-live";
-  const mount = process.env.LIVE_HARBOR_MOUNT || "live";
+  const mount = timing ? "timing" : process.env.LIVE_HARBOR_MOUNT || "live";
   return `icecast://${user}:${password}@${host}:${port}/${mount}`;
 }
 
@@ -74,7 +74,7 @@ async function authorize(token, sessionId) {
   }
 }
 
-function spawnEncoder() {
+function spawnEncoder({ timing = false } = {}) {
   // Decode whatever container/codec the browser sends (auto-probed) and
   // re-encode to MP3, publishing as an Icecast SOURCE to the harbor mount.
   const args = [
@@ -84,6 +84,7 @@ function spawnEncoder() {
     // minimal delay (Phase A — tighten/stabilize mic-to-air latency).
     "-fflags", "+nobuffer",
     "-flags", "low_delay",
+    ...(timing ? ["-protocol_whitelist", "pipe", "-format_whitelist", "matroska,webm,ogg,mov,mp4,m4a,3gp,3g2,mj2"] : []),
     "-i", "pipe:0",
     "-ac", "2",
     "-ar", "44100",
@@ -96,7 +97,7 @@ function spawnEncoder() {
     "-flush_packets", "1",
     "-content_type", "audio/mpeg",
     "-f", "mp3",
-    harborUrl(),
+    harborUrl(timing),
   ];
   return spawn(FFMPEG, args, { stdio: ["pipe", "ignore", "pipe"] });
 }
@@ -179,4 +180,4 @@ function handleConnection(ws) {
   ws.on("error", teardown);
 }
 
-module.exports = { init, authorize, harborUrl };
+module.exports = { init, authorize, harborUrl, spawnEncoder };

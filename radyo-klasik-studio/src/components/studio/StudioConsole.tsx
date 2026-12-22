@@ -6,6 +6,7 @@ import { useAuth } from "@/lib/auth";
 import { useStudioRealtime } from "@/lib/useStudio";
 import { useDeck } from "@/lib/useDeck";
 import { useDeckLead } from "@/lib/useDeckLead";
+import type { Track } from "@/lib/types";
 import { formatClock } from "@/lib/format";
 import { stationNow, stationTime } from "@/lib/schedule";
 import { Badge } from "@/components/ui";
@@ -24,6 +25,8 @@ export default function StudioConsole() {
   // Guests don't moderate the listener chat.
   const canChat = role === "admin" || role === "dj";
   const [rightTab, setRightTab] = useState<"next" | "chat">("next");
+  const [preview, setPreview] = useState<Track | null>(null);
+  const [checking, setChecking] = useState(false);
   const {
     queue,
     recorder,
@@ -139,7 +142,7 @@ export default function StudioConsole() {
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto lg:flex-row lg:overflow-hidden">
         {/* Left: library browser */}
         <aside className="h-96 shrink-0 border-r border-ink-700 bg-ink-800/40 lg:h-auto lg:w-72">
-          <LibraryBrowser onQueued={onQueueChanged} />
+          <LibraryBrowser onQueued={onQueueChanged} preview={preview} onPreview={setPreview} />
         </aside>
 
         {/* Center: player + controls */}
@@ -181,12 +184,19 @@ export default function StudioConsole() {
               access={access}
               canOverride={role === "admin"}
               onMicActive={setMicOpen}
+              onChecking={(open) => {
+                if (open) setPreview(null);
+                setChecking(open);
+              }}
               onChanged={() => {
                 refreshStudio();
                 refreshStatus();
               }}
             />
-            <Monitor nowPlaying={nowPlaying} deck={deck} leadMs={leadMs} onLeadChange={changeLead} />
+            <Monitor
+              nowPlaying={nowPlaying} deck={deck} leadMs={leadMs} onLeadChange={changeLead}
+              token={token} mutedFor={checking ? "mic check" : preview ? "track preview" : null}
+            />
           </div>
         </section>
 

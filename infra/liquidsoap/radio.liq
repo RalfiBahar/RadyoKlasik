@@ -459,6 +459,45 @@ def notify_harbor(event) =
   thread.run(task)
 end
 
+# Private timing probe. This unpublished input shares the live buffer and
+# frame clock, but ends in a dummy output. Never add it to music or radio.
+# Report edge ages so neither server nor browser needs a synced wall clock.
+probe_connected = ref(false)
+probe_generation = ref(0)
+probe_high = ref(false)
+probe_count = ref(0)
+probe_edge = ref(0.)
+def probe_connect(_) =
+  probe_generation := probe_generation() + 1
+  probe_high := false
+  probe_count := 0
+  probe_connected := true
+end
+probe = input.harbor(
+  id="timing_input", port=18006, user=live_harbor_user,
+  password=live_harbor_password, timeout=live_harbor_timeout,
+  buffer=live_harbor_buffer, on_connect=probe_connect,
+  on_disconnect=fun() -> probe_connected := false, "timing")
+probe = rms(duration=0.02, probe)
+def detect_probe() =
+  high = probe.rms() > 0.06
+  if high and not probe_high() and time() - probe_edge() > 0.35 then
+    probe_edge := time()
+    probe_count := probe_count() + 1
+  end
+  probe_high := high
+end
+output.dummy(id="timing_sink", fallible=true, source.on_frame(probe, detect_probe))
+def probe_status(_) =
+  json.stringify({
+    busy = probe_connected() or probe.is_ready(),
+    generation = probe_generation(),
+    count = probe_count(),
+    ageMs = int_of_float((time() - probe_edge()) * 1000.)
+  })
+end
+server.register(namespace="studio", "timing", probe_status)
+
 # The DJ mic, received as an Icecast SOURCE on the harbor mount "/live".
 live =
   input.harbor(

@@ -23,6 +23,10 @@ export function ingestSocketUrl(token: string, sessionId: string): string {
   return `${wsBase()}/ws/ingest?${params.toString()}`;
 }
 
+export function calibrationSocketUrl(token: string): string {
+  return `${wsBase()}/ws/calibrate?token=${encodeURIComponent(token)}`;
+}
+
 export interface StudioMessage<T = unknown> {
   event: string;
   data: T;

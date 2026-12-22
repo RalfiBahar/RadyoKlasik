@@ -2,6 +2,7 @@ const http = require("http");
 const app = require("./app");
 const studioSocket = require("./ws/studioSocket");
 const ingest = require("./ws/ingest");
+const calibration = require("./ws/calibration");
 const autopilot = require("./services/autopilot");
 const settings = require("./services/settings");
 const scheduler = require("./services/scheduler");
@@ -15,10 +16,12 @@ const PORT = process.env.PORT || 8001;
 // share the same port:
 //   /ws/studio  — queue:update + studio:state broadcasts (Phase 3/4)
 //   /ws/ingest  — live DJ mic audio bridge (Phase 4)
-// Both attach with `noServer` + path-scoped upgrade listeners so they coexist.
+//   /ws/calibrate — synthetic timing pulses to the private mixer input
+// All attach with `noServer` + path-scoped upgrade listeners so they coexist.
 const server = http.createServer(app);
 studioSocket.init(server);
 ingest.init(server);
+calibration.init(server);
 
 server.listen(PORT, () => {
   console.log(`Server is running on http://localhost:${PORT}`);

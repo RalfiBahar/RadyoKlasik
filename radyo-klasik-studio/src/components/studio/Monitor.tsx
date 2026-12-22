@@ -6,6 +6,7 @@ import { deckPosition, type DeckSnapshot } from "@/lib/useDeck";
 import { cuePosition, DEFAULT_LEAD_MS, formatLead, LEAD_STEP_MS, MAX_LEAD_MS } from "@/lib/useDeckLead";
 import type { NowPlaying } from "@/lib/types";
 import { Toggle } from "./TransportControls";
+import CalibrationControl from "./CalibrationControl";
 
 // Where the public stream lives. Dev sets NEXT_PUBLIC_STREAM_URL (Icecast on
 // :8000); on the real server the API answers with stream.<domain>.
@@ -27,8 +28,10 @@ const QUALITIES: { key: "mp3" | "hd" | "low"; label: string }[] = [
 //              DJ's voice). It's buffered, so it runs several seconds late.
 //   DECK OUT — music from the library file, advanced locally to compensate
 //              for mic latency. Only one monitor plays at a time.
-export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange }: {
+export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange, token, mutedFor }: {
   nowPlaying: NowPlaying | null;
+  token?: string | null;
+  mutedFor?: string | null;
   deck?: DeckSnapshot | null;
   leadMs: number;
   onLeadChange: (ms: number) => void;
@@ -74,7 +77,7 @@ export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange }: {
   const startedAt = nowPlaying?.startedAt;
   const toggleDeck = () => {
     if (mode === "deck") return stop();
-    if (!trackId) return setError("Nothing from the library is on the deck right now.");
+    if (!trackId) return;
     setError(null);
     setMode("deck");
   };
@@ -184,7 +187,7 @@ export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange }: {
         </p>
       )}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <Toggle label="Deck Out" on={mode === "deck"} onClick={toggleDeck} />
+        <Toggle label="Deck Out" on={mode === "deck"} onClick={toggleDeck} disabled={!trackId && mode !== "deck"} />
         <select
           className="input w-auto py-1 text-xs"
           value={quality}
@@ -199,6 +202,7 @@ export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange }: {
           ))}
         </select>
       </div>
+      {!trackId && <p className="text-xs text-slate-400">Deck Out becomes available when a library track loads.</p>}
       {mode === "deck" && (
         <div className="space-y-1.5 border-y border-ink-700 py-2">
           <div className="flex flex-wrap items-center justify-between gap-1 text-xs">
@@ -250,9 +254,11 @@ export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange }: {
           aria-label="Monitor volume"
         />
       </div>
+      {mutedFor && mode !== "off" && <p className="text-xs font-semibold" role="status">Monitor muted during {mutedFor}</p>}
+      {token && <CalibrationControl key={token} token={token} leadMs={leadMs} onApply={onLeadChange} />}
       {error && <p className="text-xs text-red-400">{error}</p>}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-      <audio ref={audioRef} preload="metadata" onError={() => mode !== "off" && setError("Playback stopped: the audio couldn't be loaded.")} />
+      <audio ref={audioRef} muted={!!mutedFor} preload="metadata" onError={() => mode !== "off" && setError("Playback stopped: the audio couldn't be loaded.")} />
     </div>
   );
 }

@@ -1,7 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { addToQueue, listTracks } from "@/lib/api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { addToQueue, listTracks, trackAudioUrl } from "@/lib/api";
 import type { Track, TrackType } from "@/lib/types";
 import { useDebouncedValue } from "@/lib/hooks";
 import { formatDuration } from "@/lib/format";
@@ -17,8 +17,12 @@ const TABS: { key: TypeFilter; label: string }[] = [
 // Left "Stations library" panel: browse + search + add to queue / play next.
 export default function LibraryBrowser({
   onQueued,
+  preview,
+  onPreview,
 }: {
   onQueued?: () => void;
+  preview: Track | null;
+  onPreview: (track: Track | null) => void;
 }) {
   const [type, setType] = useState<TypeFilter>("all");
   const [search, setSearch] = useState("");
@@ -74,8 +78,9 @@ export default function LibraryBrowser({
   return (
     <div className="flex h-full flex-col">
       <div className="border-b border-ink-700 p-3">
-        <div className="mb-2 text-xs font-semibold uppercase text-slate-400">
-          Station library
+        <div className="mb-2 flex items-center justify-between gap-1 text-xs text-slate-400">
+          <span className="font-semibold uppercase">Station library</span>
+          <span className="flex items-center gap-1"><Headphones /> Preview</span>
         </div>
         <input
           className="input"
@@ -101,13 +106,31 @@ export default function LibraryBrowser({
         </div>
       </div>
 
+      {preview && (
+        <TrackPreview key={preview.id} track={preview} onClose={() => onPreview(null)} onError={() => {
+          setError("Preview failed. Check this track and try again.");
+          onPreview(null);
+        }} />
+      )}
       {error && <p role="alert" className="px-3 py-2 text-xs text-red-400">{error}</p>}
       <ul className="flex-1 overflow-y-auto scroll-thin">
         {tracks.map((t) => (
           <li
             key={t.id}
-            className="group flex items-center gap-2 border-b border-ink-800 px-3 py-2 hover:bg-ink-800/60"
+            className={`flex items-center gap-1 border-b border-ink-800 px-2 py-2 hover:bg-ink-800/60 ${preview?.id === t.id ? "bg-brand/10" : ""}`}
           >
+            <button
+              aria-label={`Preview ${t.title}`}
+              title={preview?.id === t.id ? "Stop preview" : "Preview in headphones"}
+              aria-pressed={preview?.id === t.id}
+              className="btn-ghost h-8 w-8 shrink-0 p-0 aria-pressed:bg-brand aria-pressed:text-white"
+              onClick={() => {
+                setError(null);
+                onPreview(preview?.id === t.id ? null : t);
+              }}
+            >
+              {preview?.id === t.id ? "■" : <Headphones />}
+            </button>
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm text-slate-100">{t.title}</div>
               <div className="truncate text-xs text-slate-500">
@@ -140,6 +163,83 @@ export default function LibraryBrowser({
           </li>
         )}
       </ul>
+    </div>
+  );
+}
+
+function Headphones() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="M3 16v-4a9 9 0 0 1 18 0v4" />
+      <rect x="3" y="13" width="5" height="8" rx="1.5" />
+      <rect x="16" y="13" width="5" height="8" rx="1.5" />
+    </svg>
+  );
+}
+
+// A separate local player. Seeking here never calls the on-air deck API.
+function TrackPreview({ track, onClose, onError }: {
+  track: Track;
+  onClose: () => void;
+  onError: () => void;
+}) {
+  const player = useRef<HTMLAudioElement>(null);
+  const [position, setPosition] = useState(0);
+  const [duration, setDuration] = useState(track.duration || 0);
+  const [playing, setPlaying] = useState(false);
+  const [volume, setVolume] = useState(0.65);
+  useEffect(() => {
+    const audio = player.current!;
+    audio.volume = 0.65;
+    // Mobile browsers may require another tap before playing.
+    void audio.play().catch(() => {
+      if (audio === player.current && audio.paused) setPlaying(false);
+    });
+    return () => audio.pause();
+  }, []);
+
+  return (
+    <div className="space-y-1 border-b border-ink-700 bg-white p-2 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="min-w-0 truncate font-semibold">{track.title}</span>
+        <button className="shrink-0 px-1 py-1 underline" onClick={onClose}>Stop preview</button>
+      </div>
+      <div className="flex items-center gap-2">
+        <button className="btn-primary h-7 w-7 shrink-0 p-0" aria-label={playing ? "Pause preview" : "Play preview"}
+          onClick={() => {
+            const audio = player.current!;
+            if (audio.paused) void audio.play().catch(onError);
+            else audio.pause();
+          }}>
+          {playing ? "Ⅱ" : "▶"}
+        </button>
+        <input type="range" aria-label="Seek preview" className="min-w-0 flex-1 accent-brand"
+          min={0} max={duration} step={0.1} value={position} disabled={!duration}
+          aria-valuetext={formatDuration(position)}
+          onChange={event => {
+            player.current!.currentTime = Number(event.target.value);
+            setPosition(Number(event.target.value));
+          }} />
+        <span className="tabular-nums">{formatDuration(position)} / {formatDuration(duration)}</span>
+      </div>
+      <div className="flex items-center justify-between gap-2 text-slate-400">
+        <span>Private · Use headphones</span>
+        <label className="flex items-center gap-1">Vol
+          <input type="range" aria-label="Preview volume" className="w-16 accent-brand"
+            min={0} max={1} step={0.05} value={volume} onChange={e => {
+              player.current!.volume = Number(e.target.value);
+              setVolume(Number(e.target.value));
+            }} />
+        </label>
+      </div>
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+      <audio ref={player} aria-label="Private track preview" src={trackAudioUrl(track.id)}
+        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+        onTimeUpdate={e => setPosition(e.currentTarget.currentTime)}
+        onLoadedMetadata={e => {
+          if (Number.isFinite(e.currentTarget.duration)) setDuration(e.currentTarget.duration);
+        }}
+        onEnded={onClose} onError={onError} />
     </div>
   );
 }

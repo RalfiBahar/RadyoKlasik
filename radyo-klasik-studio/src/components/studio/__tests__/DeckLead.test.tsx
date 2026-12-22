@@ -40,6 +40,16 @@ function setupMonitor() {
 }
 
 describe("Deck Out lead", () => {
+  it("waits for a library track before enabling Deck Out on reload", async () => {
+    const props = { leadMs: 1650, onLeadChange: vi.fn() };
+    const view = render(<Monitor {...props} nowPlaying={null} />);
+    const toggle = screen.getByRole("switch", { name: "Deck Out" });
+    expect(toggle).toBeDisabled();
+    view.rerender(<Monitor {...props} nowPlaying={song} deck={song} />);
+    expect(toggle).toBeEnabled();
+    await act(async () => {});
+  });
+
   it("advances the file and applies a single fine adjustment even below the drift tolerance", async () => {
     const { audio, change, update } = setupMonitor();
     expect(await screen.findByRole("slider", { name: "Deck Out lead" })).toHaveValue("1650");

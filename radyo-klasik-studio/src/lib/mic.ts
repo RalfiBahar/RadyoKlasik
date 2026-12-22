@@ -40,6 +40,13 @@ function pickMimeType(): string | undefined {
   return candidates.find((t) => MediaRecorder.isTypeSupported?.(t));
 }
 
+// Use the same encoder and chunk interval for the live mic and timing probe.
+export const INGEST_INTERVAL_MS = 120;
+export function createRecorder(stream: MediaStream) {
+  const mimeType = pickMimeType();
+  return new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+}
+
 // Open the ingest WS and start streaming the given MediaStream to it.
 // timeslice (ms) controls how often MediaRecorder emits a chunk.
 export function connectIngest(opts: {
@@ -53,7 +60,7 @@ export function connectIngest(opts: {
 }): IngestControl {
   // 120 ms chunks (Phase A): small enough to keep mic-to-air latency tight,
   // large enough to avoid excessive WS/encoder churn and webm fragmentation.
-  const { token, sessionId, stream, timesliceMs = 120 } = opts;
+  const { token, sessionId, stream, timesliceMs = INGEST_INTERVAL_MS } = opts;
   const ws = new WebSocket(ingestSocketUrl(token, sessionId));
   ws.binaryType = "arraybuffer";
 
@@ -66,8 +73,7 @@ export function connectIngest(opts: {
 
   ws.onopen = () => {
     try {
-      const mimeType = pickMimeType();
-      recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      recorder = createRecorder(stream);
       recorder.onerror = failed;
       recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0 && ws.readyState === WebSocket.OPEN) {
