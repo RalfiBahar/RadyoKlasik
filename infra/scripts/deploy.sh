@@ -16,8 +16,12 @@ if [ "${1:-}" != "--no-pull" ]; then
 fi
 after=$(git rev-parse HEAD)
 
-echo "==> Taking a database backup before deploying"
-$compose run --rm backup /backup/backup.sh once >/dev/null && echo "    backup ok" || echo "    WARNING: pre-deploy backup failed"
+echo "==> Taking a backup before deploying"
+$compose build backup
+$compose run --rm backup /backup/backup.sh once || {
+  echo "Pre-deploy backup failed. Stopping before updating services." >&2
+  exit 1
+}
 
 echo "==> Building and starting"
 $compose up -d --build --remove-orphans

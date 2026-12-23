@@ -33,7 +33,7 @@ delete process.env.RECORDINGS_STORAGE;
 
 const request = require("supertest");
 const jwt = require("jsonwebtoken");
-const { S3Client, CreateBucketCommand, HeadObjectCommand } = require("@aws-sdk/client-s3");
+const { S3Client, CreateBucketCommand, HeadObjectCommand, PutObjectCommand } = require("@aws-sdk/client-s3");
 const { makeMp3Buffer } = require("./helpers/fixtures");
 const app = require("../app");
 const { runMigrations } = require("../config/migrate");
@@ -131,6 +131,18 @@ it2("upload stores a checksum; verify, download and trash work", async () => {
   await objectStorage.trash("recordings/raw.mp3");
   expect(await exists("recordings/raw.mp3")).toBe(false);
   expect(await exists("trash/recordings/raw.mp3")).toBe(true);
+});
+
+it2("a corrupt R2 download never replaces a good local file or leaves a partial file", async () => {
+  const Key = "recordings/corrupt.mp3";
+  const dest = path.join(DATA, "good.mp3");
+  fs.writeFileSync(dest, mp3);
+  await s3.send(new PutObjectCommand({
+    Bucket: BUCKET, Key, Body: mp3, Metadata: { sha256: "0".repeat(64) },
+  }));
+  await expect(objectStorage.download(Key, dest)).rejects.toThrow(/checksum/);
+  expect(fs.readFileSync(dest)).toEqual(mp3);
+  expect(fs.readdirSync(DATA).filter(name => name.endsWith(".download"))).toHaveLength(0);
 });
 
 it2("legacy listener URL: from disk while local, redirect to R2 once uploaded; plays count, seeking works", async () => {
@@ -328,3 +340,20 @@ it2("bulk script: dry run, migrate, verify, back to local", async () => {
   expect((await a.reload()).storage).toBe("local");
   expect(fs.readFileSync(storage.localPath(a)).equals(mp3)).toBe(true);
 }, 120000);
+
+it2("bulk rollback refuses a stale local copy and missing pending edits", async () => {
+  const stale = await makeRecording();
+  const pending = await makeRecording();
+  for (const rec of [stale, pending]) expect((await storage.push(rec)).ok).toBe(true);
+  fs.appendFileSync(storage.localPath(stale), "different");
+  await pending.update({ storage: "pending" });
+  fs.unlinkSync(storage.localPath(pending));
+  const result = await runScript("--back-to-local");
+  expect(result.code).toBe(2);
+  expect(result.report.failed.map(item => item.filename)).toEqual(
+    expect.arrayContaining([stale.filename, pending.filename])
+  );
+  expect((await stale.reload()).storage).toBe("r2");
+  expect((await pending.reload()).storage).toBe("pending");
+  expect(fs.existsSync(storage.localPath(pending))).toBe(false);
+});

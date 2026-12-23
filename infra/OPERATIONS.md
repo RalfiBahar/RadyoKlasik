@@ -37,8 +37,9 @@ traffic, or put a CDN in front of `/hls` (see §3).
    STREAM_DOMAIN=stream.radyoklasik.online API_DOMAIN=api.radyoklasik.online \
    ./scripts/gen-env.sh
    ```
-   Then edit `.env`: `ADMIN_USERNAME`, `CADDY_EMAIL`, `ALERT_WEBHOOK_URL`,
-   `BACKUP_RCLONE_REMOTE` (see §5).
+   Then edit `.env` to set `ADMIN_USERNAME`, `CADDY_EMAIL` and
+   `ALERT_WEBHOOK_URL`. Configure [encrypted backups](BACKUPS.md) before
+   moving station data.
 5. Start: `./scripts/deploy.sh --no-pull`. Caddy fetches certificates on the
    first request to each domain.
 6. Sign in at `https://api.<domain>/panel` with `ADMIN_USERNAME`/`ADMIN_PASSWORD`,
@@ -97,21 +98,20 @@ exactly like the browser mic (voice-over ducking / takeover).
 
 ## 5. Backups & restore
 
-The `backup` service writes to `infra/backups/` on the host:
-daily database dump (`BACKUP_HOUR`, UTC, kept `BACKUP_KEEP_DAYS`) and a weekly
-files archive (`BACKUP_MEDIA_WEEKDAY`, newest `BACKUP_KEEP_MEDIA` kept)
-containing the music library (`media` volume) **and** the `appdata` volume:
-recorded programmes, recording thumbnails, listener chat and the announcement.
-`deploy.sh` also backs up before every deploy.
+Use [private R2 and encrypted recovery](BACKUPS.md) for production.
+`BACKUP_MODE=restic` creates daily encrypted snapshots covering PostgreSQL,
+the music library, artwork, local and R2-only recordings, listener chat and
+the announcement. Restore into a fresh project and verify before cutover.
+`deploy.sh` stops before updating services if the backup command fails.
 
-**Offsite (do this):** local backups die with the server. Create a bucket
-(Backblaze B2, S3, …), run `rclone config` on any machine, copy the resulting
-`rclone.conf` to `infra/backup/rclone/rclone.conf`, and set
-`BACKUP_RCLONE_REMOTE=<remote>:<bucket>`.
+Run a manual backup with `docker compose run --rm backup /backup/backup.sh once`.
 
-Manual backup: `docker compose run --rm backup /backup/backup.sh once`
+The default `BACKUP_MODE=legacy` keeps daily dumps and weekly tar archives
+in `infra/backups/`, with optional `BACKUP_RCLONE_REMOTE` and
+`infra/backup/rclone/rclone.conf`. This path relies on the primary bucket
+for verified R2 recordings. Keep previously created recovery files.
 
-Restore (stops the API during the restore; the stream keeps playing):
+Legacy restores stop the API during the restore. The stream keeps playing.
 ```sh
 ./backup/restore.sh db    backups/db/radyoklasik-YYYYMMDD-HHMM.dump
 ./backup/restore.sh media backups/media/media-YYYYMMDD-HHMM.tar.gz

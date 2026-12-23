@@ -55,6 +55,11 @@ listener ──────────────── range requests ──�
 Code supports both (`R2_PUBLIC_BASE` set → A, empty → B), so this can be
 decided at stage R1 and changed later without touching data.
 
+**Decided 27 Oct 2026: B (presigned links).** `radyoklasik.online` DNS is at
+Hostinger, not Cloudflare. Leave `R2_PUBLIC_BASE` empty. Switching to A
+later only needs the domain moved to Cloudflare + the custom domain + one
+env var.
+
 ## What gets built (stage R0, local only) — ✅ built 2026-10-27
 
 Status: all of the below is in the code, off by default
@@ -100,9 +105,9 @@ archive rather than a separate bucket folder.
 8. **Panel** — recordings page shows a "Cloud / On server / Uploading" badge
    and a "Retry upload" action; `/api/v1/monitoring/status` reports counts
    per storage and failed uploads.
-9. **Backups** — `backup.sh` skips `recordings/` files whose row is `r2`
-   (R2 is the copy); still tars everything else. Thumbnails sync to the
-   bucket under `backups/thumbnails/`.
+9. **Backups** — [Encrypted station backups](BACKUPS.md) include the
+   database, music, artwork, thumbnails and recordings, including shows
+   available only in R2. The legacy tar job skips verified R2 recordings.
 10. **Reverse sync** (`exportToLegacy.js`, already in the deploy plan) pulls
    new recordings **from R2** when copying them back to the legacy droplet.
 11. **Tests** — MinIO container in the dev compose acts as a fake R2:
@@ -118,18 +123,21 @@ Env vars (new, all optional): `RECORDINGS_STORAGE`, `R2_ACCOUNT_ID`,
 
 ## Cutover
 
-### R1 — Cloudflare setup (you, ~20 min, no listener impact)
+### R1 — Cloudflare setup (you, ~20 min, no listener impact) — ✅ done 27 Oct 2026 (bucket in WEUR, `trash-30d` rule, bucket-scoped token; no custom domain)
 
 1. Cloudflare dashboard → R2 → create bucket `radyoklasik-media`
    (location hint: Europe).
 2. R2 → Manage API tokens → **Object Read & Write, this bucket only** →
-   copy the keys into the new server's `infra/.env` (never into git).
+   store the keys in `infra/backup-secrets/media.env`. Follow
+   [BACKUPS.md](BACKUPS.md) for the separate backup bucket and key.
 3. Option A only: bucket → Settings → Custom domain →
    `media.radyoklasik.online`. Add a CORS rule allowing `GET, HEAD` from
    `https://radyoklasik.online` and `https://www.radyoklasik.online`.
 4. Bucket → Lifecycle: delete objects under `trash/` after 30 days.
 
-**Rollback:** delete the bucket. Nothing uses it yet.
+**Rollback** — keep both buckets intact. Switch new recordings to
+`RECORDINGS_STORAGE=local`. Keep the media credentials available until
+existing cloud recordings have been restored and verified locally.
 
 ### R2 — Measure the archive (read-only on legacy, 2 min)
 

@@ -6,7 +6,7 @@
 #   STREAM_DOMAIN=... API_DOMAIN=... ./scripts/gen-env.sh
 #
 # Review the result, then set ADMIN_USERNAME, CADDY_EMAIL, ALERT_WEBHOOK_URL
-# and BACKUP_RCLONE_REMOTE by hand.
+# and follow BACKUPS.md to configure the offsite repository.
 set -eu
 cd "$(dirname "$0")/.."
 [ -e .env ] && { echo ".env already exists — move it away first."; exit 1; }

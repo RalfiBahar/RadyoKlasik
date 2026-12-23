@@ -65,6 +65,8 @@ RadyoKlasikServer/media/
 
 # Phase 9 backups (dumps + media archives) and rclone credentials
 infra/backups/
+infra/backup-secrets/
+infra/recovery/
 infra/backup/rclone/*.conf
 infra/legacy/
 

@@ -1,0 +1,37 @@
+# Standalone recovery project, never merge this with the live compose file.
+name: radyoklasik-recovery
+services:
+  recovery-db:
+    image: postgres:16-alpine
+    environment: &database
+      POSTGRES_DB: ${POSTGRES_DB:-radyoklasik}
+      POSTGRES_USER: ${POSTGRES_USER:-radyo}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", 'pg_isready -U "$$POSTGRES_USER" -d "$$POSTGRES_DB"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  restore:
+    build: ./backup
+    depends_on:
+      recovery-db:
+        condition: service_healthy
+    env_file: ./backup-secrets/backup.env
+    environment:
+      <<: *database
+      POSTGRES_HOST: recovery-db
+      RESTIC_PASSWORD_FILE: /run/vault/password
+    volumes:
+      - ./backup:/backup:ro
+      - ./backup-secrets/vault:/run/vault:ro
+      - media:/restore/var/media
+      - appdata:/restore/var/radyo-data
+    entrypoint: ["python3", "/backup/station.py", "restore"]
+    restart: "no"
+volumes:
+  media:
+  appdata:
+  pgdata:

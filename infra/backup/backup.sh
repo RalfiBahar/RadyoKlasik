@@ -1,6 +1,6 @@
 #!/bin/sh
-# Radyo Klasik backups (Phase 9). Runs inside the `backup` compose service
-# (postgres:16-alpine, so pg_dump matches the server version).
+# BACKUP_MODE=restic uses station.py for daily incremental snapshots.
+# The legacy mode below preserves the existing dump and tar workflow.
 #
 #   Database: pg_dump custom format, every day at BACKUP_HOUR (station-agnostic
 #             UTC hour), kept BACKUP_KEEP_DAYS days.
@@ -12,7 +12,7 @@
 #   Offsite:  if BACKUP_RCLONE_REMOTE is set (e.g. "b2:radyoklasik-backups"),
 #             new files are copied there with rclone (config in /config/rclone).
 #
-# `backup.sh once` runs a full backup (DB + media) immediately and exits.
+# `backup.sh once` backs up the database and media immediately.
 set -eu
 
 OUT=${BACKUP_DIR:-/backups}
@@ -27,6 +27,28 @@ REMOTE=${BACKUP_RCLONE_REMOTE:-}
 mkdir -p "$OUT/db" "$OUT/media"
 
 log() { echo "[backup] $(date -u +%FT%TZ) $*"; }
+
+case "${1:-}" in
+  health)
+    [ "${BACKUP_MODE:-legacy}" = restic ] || exit 0
+    exec python3 /backup/station.py health ;;
+  init|snapshots|check|check-full|retention|prune)
+    exec python3 /backup/station.py "$1" ;;
+  ""|once) ;;
+  *) echo "Unknown backup command: $1" >&2; exit 2 ;;
+esac
+
+case "${BACKUP_MODE:-legacy}" in
+  restic)
+    if [ "${1:-}" = once ]; then exec python3 /backup/station.py once; fi
+    log "encrypted snapshots daily at ${HOUR}:00 UTC"
+    while true; do
+      python3 /backup/station.py scheduled || log "ERROR snapshot failed, retrying in five minutes" >&2
+      sleep 300
+    done ;;
+  legacy) ;;
+  *) echo "Invalid BACKUP_MODE" >&2; exit 2 ;;
+esac
 
 offsite() {
   [ -n "$REMOTE" ] || return 0

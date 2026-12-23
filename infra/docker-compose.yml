@@ -114,6 +114,8 @@ services:
         condition: service_started
     env_file:
       - .env
+      - path: ./backup-secrets/media.env
+        required: false
     environment:
       NODE_ENV: production
       PORT: ${PORT:-8001}
@@ -188,20 +190,27 @@ services:
         # Must match STREAM_PROXY_IP for the API (listener analytics).
         ipv4_address: 172.28.0.10
 
-  # Phase 9: scheduled backups (daily DB dump, weekly media archive, optional
-  # offsite copy via rclone). Files land in infra/backups/ on the host.
+  # Daily encrypted snapshots or legacy dumps. See BACKUPS.md.
   # Run one now:  docker compose run --rm backup /backup/backup.sh once
-  # Restore:      ./backup/restore.sh db|media <file>   (see OPERATIONS.md)
+  # Encrypted restore uses the independent docker-compose.recovery.yml project.
   backup:
-    image: postgres:16-alpine
+    build: ./backup
     restart: unless-stopped
     depends_on:
       postgres:
         condition: service_healthy
+    env_file:
+      - path: ./backup-secrets/media.env
+        required: false
+      - path: ./backup-secrets/backup.env
+        required: false
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-radyo}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in infra/.env}
       POSTGRES_DB: ${POSTGRES_DB:-radyoklasik}
+      BACKUP_MODE: ${BACKUP_MODE:-legacy}
+      RESTIC_PASSWORD_FILE: /run/vault/password
+      RESTIC_CACHE_DIR: /backups/cache
       BACKUP_HOUR: ${BACKUP_HOUR:-3}
       BACKUP_KEEP_DAYS: ${BACKUP_KEEP_DAYS:-14}
       BACKUP_KEEP_MEDIA: ${BACKUP_KEEP_MEDIA:-4}
@@ -209,9 +218,16 @@ services:
       BACKUP_RCLONE_REMOTE: ${BACKUP_RCLONE_REMOTE:-}
     entrypoint: ["/bin/sh"]
     command: ["/backup/backup.sh"]
+    healthcheck:
+      test: ["CMD", "sh", "/backup/backup.sh", "health"]
+      interval: 5m
+      timeout: 15s
+      retries: 2
+      start_period: 10m
     volumes:
       - ./backup:/backup:ro
       - ./backups:/backups
+      - ./backup-secrets/vault:/run/vault:ro
       - ./backup/rclone:/config/rclone:ro
       - media:/var/media:ro
       - appdata:/var/radyo-data:ro

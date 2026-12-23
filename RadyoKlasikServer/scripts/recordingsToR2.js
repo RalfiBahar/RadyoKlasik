@@ -93,7 +93,11 @@ async function backToLocal(Recording) {
   }
   await pool(rows, async (rec) => {
     try {
-      if (!storage.hasLocal(rec)) {
+      if (storage.hasLocal(rec) && rec.storage === "r2") {
+        const result = await objectStorage.verify(storage.localPath(rec), storage.key(rec));
+        if (!result.ok) throw new Error(`local copy failed verification: ${result.reason}`);
+      } else if (!storage.hasLocal(rec)) {
+        if (rec.storage === "pending") throw new Error("pending local recording missing");
         await objectStorage.download(storage.key(rec), storage.localPath(rec));
         report.downloaded += 1;
       }

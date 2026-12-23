@@ -1,5 +1,6 @@
 const fs = require("fs");
 const crypto = require("crypto");
+const { pipeline } = require("stream/promises");
 const {
   S3Client,
   HeadObjectCommand,
@@ -117,16 +118,18 @@ async function verify(localPath, key, expectedSha) {
 
 async function download(key, localPath) {
   const r = await s3().send(new GetObjectCommand({ Bucket: config().bucket, Key: key }));
-  const tmp = `${localPath}.download`;
-  await new Promise((resolve, reject) => {
-    const out = fs.createWriteStream(tmp);
-    r.Body.on("error", reject);
-    out.on("error", reject);
-    out.on("finish", resolve);
-    r.Body.pipe(out);
-  });
-  fs.renameSync(tmp, localPath);
-  return localPath;
+  const tmp = `${localPath}.${crypto.randomUUID()}.download`;
+  try {
+    await pipeline(r.Body, fs.createWriteStream(tmp, { flags: "wx" }));
+    if ((await fs.promises.stat(tmp)).size !== Number(r.ContentLength) ||
+        (await sha256File(tmp)) !== r.Metadata?.sha256) {
+      throw new Error("recording download size or checksum mismatch");
+    }
+    await fs.promises.rename(tmp, localPath);
+    return localPath;
+  } finally {
+    await fs.promises.rm(tmp, { force: true });
+  }
 }
 
 // "Delete" = move under trash/ (a bucket lifecycle rule empties it after 30
