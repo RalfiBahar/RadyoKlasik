@@ -5,6 +5,7 @@ import { addToQueue, listTracks, trackAudioUrl } from "@/lib/api";
 import type { Track, TrackType } from "@/lib/types";
 import { useDebouncedValue } from "@/lib/hooks";
 import { formatDuration } from "@/lib/format";
+import { LIBRARY_TRACK } from "@/lib/queueDrag";
 
 type TypeFilter = "all" | TrackType;
 const TABS: { key: TypeFilter; label: string }[] = [
@@ -117,8 +118,15 @@ export default function LibraryBrowser({
         {tracks.map((t) => (
           <li
             key={t.id}
-            className={`flex items-center gap-1 border-b border-ink-800 px-2 py-2 hover:bg-ink-800/60 ${preview?.id === t.id ? "bg-brand/10" : ""}`}
+            draggable={busyId !== t.id}
+            onDragStart={(e) => {
+              e.dataTransfer.effectAllowed = "copy";
+              e.dataTransfer.setData(LIBRARY_TRACK, t.id);
+            }}
+            title="Drag to the Next queue"
+            className={`flex cursor-grab items-center gap-1 border-b border-ink-800 px-2 py-2 hover:bg-ink-800/60 active:cursor-grabbing ${preview?.id === t.id ? "bg-brand/10" : ""}`}
           >
+            <span aria-hidden className="hidden text-slate-500 lg:inline">⠿</span>
             <button
               aria-label={`Preview ${t.title}`}
               title={preview?.id === t.id ? "Stop preview" : "Preview in headphones"}

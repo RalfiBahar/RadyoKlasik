@@ -8,6 +8,7 @@ import { useDeck } from "@/lib/useDeck";
 import { useDeckLead } from "@/lib/useDeckLead";
 import type { Track } from "@/lib/types";
 import { formatClock } from "@/lib/format";
+import { isLibraryDrag } from "@/lib/queueDrag";
 import { stationNow, stationTime } from "@/lib/schedule";
 import { Badge } from "@/components/ui";
 import StudioPlayer from "./StudioPlayer";
@@ -212,6 +213,9 @@ export default function StudioConsole() {
                   role="tab"
                   aria-selected={rightTab === t}
                   onClick={() => setRightTab(t)}
+                  onDragEnter={(event) => {
+                    if (t === "next" && isLibraryDrag(event.dataTransfer)) setRightTab("next");
+                  }}
                   className={`flex-1 py-2 ${
                     rightTab === t ? "border-b-2 border-brand text-brand" : "text-slate-400 hover:text-slate-200"
                   }`}
