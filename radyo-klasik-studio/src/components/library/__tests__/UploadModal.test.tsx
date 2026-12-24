@@ -42,6 +42,17 @@ describe("UploadModal — drag-drop upload wires to Phase 1 ingest", () => {
     expect(screen.getByText("Done")).toBeInTheDocument();
   });
 
+  it("shows the library title when the same music is uploaded with new tags", async () => {
+    vi.mocked(api.uploadTrack).mockRejectedValueOnce(
+      new api.ApiError(409, "Duplicate track", { match: "audio", track: { title: "Clair de lune" } })
+    );
+    render(<UploadModal onClose={() => {}} onUploaded={() => {}} />);
+    const file = new File(["abc"], "other-name.mp3", { type: "audio/mpeg" });
+    fireEvent.change(screen.getByTestId("file-input"), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole("button", { name: /Upload/ }));
+    expect(await screen.findByText(/Already in library · Clair de lune/)).toBeInTheDocument();
+  });
+
   it("ignores non-audio files dropped on the dropzone", () => {
     render(<UploadModal onClose={() => {}} onUploaded={() => {}} />);
     const dropzone = screen.getByTestId("dropzone");

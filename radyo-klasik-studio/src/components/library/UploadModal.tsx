@@ -69,7 +69,12 @@ export default function UploadModal({
         });
       } catch (err) {
         if (err instanceof ApiError && err.status === 409) {
-          updateFile(i, { status: "duplicate", message: "Already in library" });
+          const body = err.body as { track?: { title?: string } } | null;
+          const title = body?.track?.title;
+          updateFile(i, {
+            status: "duplicate",
+            message: title ? `Already in library · ${title}` : "Already in library",
+          });
         } else {
           updateFile(i, {
             status: "error",

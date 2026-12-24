@@ -72,3 +72,6 @@ infra/legacy/
 
 # Reverse-sync staging (infra/scripts/sync-legacy.sh)
 infra/legacy-sync/
+
+# Temporary secrets during rehearsal setup
+infra/rehearsal/.env.*

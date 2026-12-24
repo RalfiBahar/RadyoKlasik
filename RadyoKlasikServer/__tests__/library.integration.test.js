@@ -91,6 +91,7 @@ describe("library upload + ingest", () => {
         contentType: "audio/mpeg",
       });
     expect(res.status).toBe(409);
+    expect(res.body.match).toBe("file");
     expect(res.body.track.id).toBe(songId);
   });
 
@@ -182,6 +183,33 @@ describe("track update", () => {
     expect(tags).toMatchObject({ title: "Clair de lune", artist: "Seong-Jin Cho", composer: "Claude Debussy", genre: "Classical" });
   });
 
+  test("recognizes the edited MP3 as the original audio and leaves no extra file", async () => {
+    const before = fs.readdirSync(TRACKS_DIR);
+    const { Track } = require("../models");
+    const track = await Track.findByPk(songId);
+    const edited = fs.readFileSync(path.join(TRACKS_DIR, path.basename(track.filePath)));
+    expect(edited.equals(songBuf)).toBe(false);
+    const res = await request(app).post("/api/v1/library/tracks")
+      .set("Authorization", AUTH).attach("file", edited, "new-name.mp3");
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ match: "audio", track: { id: songId, title: "Clair de lune" } });
+    expect(fs.readdirSync(TRACKS_DIR)).toEqual(before);
+  });
+
+  test("two concurrent uploads keep just one playable copy", async () => {
+    const audio = await makeMp3Buffer({ freq: 835, duration: 2 });
+    const upload = () => request(app).post("/api/v1/library/tracks")
+      .set("Authorization", AUTH).attach("file", audio, "concurrent.mp3");
+    const [created, duplicate] = (await Promise.all([upload(), upload()]))
+      .sort((a, b) => a.status - b.status);
+    expect([created.status, duplicate.status]).toEqual([201, 409]);
+    expect(duplicate.body.track.id).toBe(created.body.id);
+    const stream = await request(app).get(created.body.audioUrl).set("Authorization", AUTH);
+    expect(stream.status).toBe(200);
+    expect(Number(stream.headers["content-length"])).toBe(audio.length);
+    await request(app).delete(`/api/v1/library/tracks/${created.body.id}`).set("Authorization", AUTH);
+  });
+
   test("rejects an empty title and a non-numeric year", async () => {
     const t = await request(app).patch(`/api/v1/library/tracks/${songId}`).set("Authorization", AUTH).send({ title: " " });
     expect(t.status).toBe(400);
@@ -202,6 +230,13 @@ describe("track update", () => {
     expect(res.status).toBe(200);
     expect(res.body.artworkUrl).toMatch(/^\/media\/artwork\//);
     expect(res.body.fileTags.written).toBe(true);
+    const { Track } = require("../models");
+    const song = await Track.findByPk(songId);
+    const embedded = path.join(TRACKS_DIR, path.basename(song.filePath));
+    const duplicate = await request(app).post("/api/v1/library/tracks")
+      .set("Authorization", AUTH).attach("file", embedded);
+    expect(duplicate.status).toBe(409);
+    expect(duplicate.body).toMatchObject({ match: "audio", track: { id: songId } });
   });
 
   test("serves the track audio and bulk-updates metadata", async () => {

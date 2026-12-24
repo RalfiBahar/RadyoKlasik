@@ -1,0 +1,43 @@
+{
+	auto_https off
+}
+
+http://localhost {
+	header {
+		X-Robots-Tag "noindex, nofollow"
+		Permissions-Policy "microphone=(self), camera=()"
+		Referrer-Policy "no-referrer"
+	}
+	@panel path /panel /panel/*
+	handle @panel {
+		reverse_proxy studio:3001
+	}
+	@api path /api/* /auth/* /ws/* /media/* /recording/* /chat/* /notification/* /playout/* /static/*
+	handle @api {
+		reverse_proxy api:8001
+	}
+	@audio path /stream /stream-hd /stream-low
+	handle @audio {
+		reverse_proxy icecast:8000 {
+			flush_interval -1
+		}
+	}
+	log {
+		output file /var/log/caddy/stream-access.log {
+			roll_size 10MiB
+			roll_keep 2
+		}
+		format json
+	}
+	# Only log live stream requests. Other paths can contain auth tokens.
+	@private not path /stream /stream-hd /stream-low
+	log_skip @private
+	handle_path /hls/* {
+		root * /srv/hls
+		header Cache-Control "no-cache"
+		file_server
+	}
+	handle {
+		reverse_proxy listener:3000
+	}
+}

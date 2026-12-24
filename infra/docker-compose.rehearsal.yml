@@ -1,0 +1,58 @@
+# Use scripts/rehearsal.sh. This is the final overlay, after the production one.
+# No station environment, backup mounts, external encoder or public ingress.
+services:
+  postgres:
+    restart: unless-stopped
+  icecast:
+    restart: unless-stopped
+  liquidsoap:
+    restart: unless-stopped
+    ports: !reset []
+  api:
+    restart: unless-stopped
+    env_file: !override
+      - ./rehearsal/.env
+    environment:
+      SEED_ON_START: "true"
+      PUBLIC_API_URL: http://localhost:8787
+      PUBLIC_STREAM_URL: http://localhost:8787/stream
+      STREAM_PROXY_IP: 172.31.248.10
+      RECORDINGS_STORAGE: local
+  studio:
+    restart: unless-stopped
+    build:
+      args:
+        NEXT_PUBLIC_STATION_NAME: Radyo Klasik · Private rehearsal
+        NEXT_PUBLIC_STREAM_URL: http://localhost:8787/stream
+        NEXT_PUBLIC_BROADCAST_HOST: localhost
+        NEXT_PUBLIC_REHEARSAL: "true"
+  listener:
+    build:
+      context: ../../radyo-klasik-web
+      dockerfile: Rehearsal.Dockerfile
+    environment:
+      REHEARSAL_TOKEN_SECRET: ${SHARED_SECRET_KEY:?missing rehearsal credentials}
+    restart: unless-stopped
+    depends_on: [api]
+    networks: [radyonet]
+  caddy:
+    restart: unless-stopped
+    ports: !override
+      - "127.0.0.1:8787:80"
+    volumes:
+      - ./rehearsal/Caddyfile:/etc/caddy/Caddyfile:ro
+    depends_on: [studio, listener]
+    networks:
+      radyonet:
+        ipv4_address: 172.31.248.10
+  backup:
+    profiles: [disabled]
+    env_file: !reset []
+    volumes: !reset []
+  minio:
+    ports: !reset []
+networks:
+  radyonet:
+    ipam:
+      config: !override
+        - subnet: 172.31.248.0/24

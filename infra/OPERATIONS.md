@@ -1,5 +1,8 @@
 # Radyo Klasik — operations runbook
 
+For a private show on one Mac, use the [rehearsal guide](REHEARSAL.md).
+It includes the studio, listener website, test recording and replay checks.
+
 Everything runs on one Linux VPS with Docker Compose: Icecast, Liquidsoap,
 the Node API, PostgreSQL, the DJ studio, Caddy (HTTPS) and a backup job.
 The public listener website stays on Vercel.

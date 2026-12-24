@@ -8,7 +8,7 @@ import { BASE_PATH } from "@/lib/basePath";
 const questrial = Questrial({ subsets: ["latin", "latin-ext"], weight: "400" });
 
 export const metadata: Metadata = {
-  title: "Radyo Klasik Panel",
+  title: process.env.NEXT_PUBLIC_REHEARSAL === "true" ? "Rehearsal · Radyo Klasik Panel" : "Radyo Klasik Panel",
   description: "Self-hosted DJ host dashboard & Virtual Studio",
 };
 
@@ -23,6 +23,11 @@ export default function RootLayout({
         className={questrial.className}
         style={{ backgroundImage: `url('${BASE_PATH}/background.svg')` }}
       >
+        {process.env.NEXT_PUBLIC_REHEARSAL === "true" && (
+          <div className="pointer-events-none fixed bottom-1 right-2 z-[100] rounded bg-amber-300 px-3 py-1 text-xs font-bold text-black">
+            PRIVATE REHEARSAL
+          </div>
+        )}
         <AuthProvider>{children}</AuthProvider>
       </body>
     </html>

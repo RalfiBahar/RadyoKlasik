@@ -2,6 +2,7 @@ const fs = require("fs");
 const path = require("path");
 
 const ingest = require("../services/mediaIngest");
+const { audioHash, insertOnce } = require("../services/audioIdentity");
 const { Track } = require("../models");
 const { TRACKS_DIR, ensureMediaDirs } = require("../config/storage");
 const logger = require("../logger");
@@ -30,29 +31,31 @@ async function ingestFile(absSrc, { type }) {
   const ext = path.extname(absSrc).replace(/^\./, "").toLowerCase() || "mp3";
   const filename = `${hash}.${ext}`;
   const destAbs = path.join(TRACKS_DIR, filename);
-  if (!fs.existsSync(destAbs)) fs.writeFileSync(destAbs, buffer);
-
-  const analysis = await ingest.analyzeTrack(destAbs);
+  const digest = await audioHash(absSrc);
+  const analysis = await ingest.analyzeTrack(absSrc);
   const title =
     analysis.tags.title || path.basename(absSrc, path.extname(absSrc));
 
-  const track = await Track.create({
-    title,
-    artist: analysis.tags.artist || "Radyo Klasik",
-    album: analysis.tags.album || "Test Rotation",
-    type,
-    duration: analysis.duration,
-    filePath: `tracks/${filename}`,
-    fileHash: hash,
-    size: buffer.length,
-    bitrate: analysis.bitrate,
-    sampleRate: analysis.sampleRate,
-    loudnessLufs: analysis.loudnessLufs,
-    loudnessRange: analysis.loudnessRange,
-    replaygain: analysis.replaygain,
-    waveformJson: analysis.waveformJson,
+  return insertOnce(hash, digest, async (transaction) => {
+    if (!fs.existsSync(destAbs)) fs.writeFileSync(destAbs, buffer);
+    return Track.create({
+      title,
+      artist: analysis.tags.artist || "Radyo Klasik",
+      album: analysis.tags.album || "Test Rotation",
+      type,
+      duration: analysis.duration,
+      filePath: `tracks/${filename}`,
+      fileHash: hash,
+      audioHash: digest,
+      size: buffer.length,
+      bitrate: analysis.bitrate,
+      sampleRate: analysis.sampleRate,
+      loudnessLufs: analysis.loudnessLufs,
+      loudnessRange: analysis.loudnessRange,
+      replaygain: analysis.replaygain,
+      waveformJson: analysis.waveformJson,
+    }, { transaction });
   });
-  return { skipped: false, track };
 }
 
 async function seedRotation({ force = false } = {}) {

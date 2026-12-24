@@ -33,7 +33,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: RadyoKlasikServer/package-lock.json
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
@@ -62,7 +62,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
           cache-dependency-path: radyo-klasik-studio/package-lock.json
       - run: npm ci
@@ -79,11 +79,12 @@ jobs:
           docker run --rm -v "$PWD/infra/liquidsoap:/etc/liquidsoap:ro"
           -e HLS_ENABLED=false --entrypoint liquidsoap savonet/liquidsoap:v2.2.5
           --check /etc/liquidsoap/radio.liq
-      - name: Compose files are valid (dev + prod)
+      - name: Validate Compose files and private rehearsal isolation
         working-directory: infra
         run: |
           cp .env.example .env
           docker compose -f docker-compose.yml config -q
           docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+          ./scripts/rehearsal.sh check
       - name: Encrypted incremental backup and isolated restore with MinIO
         run: ./infra/backup/test/drill.sh

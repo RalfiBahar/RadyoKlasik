@@ -28,6 +28,7 @@ const Track = sequelize.define(
     duration: { type: DataTypes.FLOAT, allowNull: true }, // seconds
     filePath: { type: DataTypes.STRING, allowNull: false },
     fileHash: { type: DataTypes.STRING, allowNull: false, unique: true },
+    audioHash: { type: DataTypes.STRING(64), allowNull: true },
     size: { type: DataTypes.BIGINT, allowNull: true }, // bytes
     bitrate: { type: DataTypes.INTEGER, allowNull: true }, // bps
     sampleRate: { type: DataTypes.INTEGER, allowNull: true }, // Hz

@@ -1,5 +1,6 @@
 const fs = require("fs");
 const path = require("path");
+const { randomUUID } = require("crypto");
 const { Op, fn, col } = require("sequelize");
 const mime = require("mime-types");
 
@@ -14,6 +15,7 @@ const {
 } = require("../models");
 const { TRACKS_DIR, ARTWORK_DIR, ensureMediaDirs } = require("../config/storage");
 const ingest = require("../services/mediaIngest");
+const { audioHash, insertOnce } = require("../services/audioIdentity");
 const { writeFileTags } = require("../services/fileTags");
 const logger = require("../logger");
 
@@ -156,6 +158,15 @@ function saveArtworkBuffer(buffer, format) {
 
 // --- POST /api/v1/library/tracks -------------------------------------------
 
+function duplicate(res, track, match) {
+  return res.status(409).json({
+    error: "Duplicate track",
+    message: "The same audio is already in the library",
+    match,
+    track: serializeTrack(track, []),
+  });
+}
+
 exports.uploadTrack = async (req, res) => {
   const audioFile =
     (req.files && req.files.file && req.files.file[0]) || req.file || null;
@@ -167,17 +178,12 @@ exports.uploadTrack = async (req, res) => {
   const hash = ingest.computeHash(buffer);
 
   const existing = await Track.findOne({ where: { fileHash: hash } });
-  if (existing) {
-    return res.status(409).json({
-      error: "Duplicate track",
-      message: "A track with identical audio already exists",
-      track: serializeTrack(existing, []),
-    });
-  }
+  if (existing) return duplicate(res, existing, "file");
 
   ensureMediaDirs();
   const ext = resolveExtension(audioFile);
-  const filename = `${hash}.${ext}`;
+  // Separate paths keep a losing concurrent upload from deleting the winner.
+  const filename = `${randomUUID()}.${ext}`;
   const absPath = path.join(TRACKS_DIR, filename);
   const relPath = `tracks/${filename}`;
 
@@ -186,6 +192,12 @@ exports.uploadTrack = async (req, res) => {
     fs.writeFileSync(absPath, buffer);
     wrote = true;
 
+    const digest = await audioHash(absPath);
+    const audioMatch = await Track.findOne({ where: { audioHash: digest } });
+    if (audioMatch) {
+      fs.unlinkSync(absPath);
+      return duplicate(res, audioMatch, "audio");
+    }
     const analysis = await ingest.analyzeTrack(absPath);
 
     const overrides = req.body || {};
@@ -214,7 +226,7 @@ exports.uploadTrack = async (req, res) => {
       );
     }
 
-    const track = await sequelize.transaction(async (transaction) => {
+    const { track, skipped } = await insertOnce(hash, digest, async (transaction) => {
       const artist = await resolveArtist(artistName, transaction);
       const album = await resolveAlbum(
         albumTitle,
@@ -234,6 +246,7 @@ exports.uploadTrack = async (req, res) => {
           duration: analysis.duration,
           filePath: relPath,
           fileHash: hash,
+          audioHash: digest,
           size: audioFile.size != null ? audioFile.size : buffer.length,
           bitrate: analysis.bitrate,
           sampleRate: analysis.sampleRate,
@@ -251,6 +264,10 @@ exports.uploadTrack = async (req, res) => {
       return created;
     });
 
+    if (skipped) {
+      fs.unlinkSync(absPath);
+      return duplicate(res, track, track.fileHash === hash ? "file" : "audio");
+    }
     logger.info("Track ingested", { id: track.id, title, type });
     return res.status(201).json(serializeTrack(track, tagNames || []));
   } catch (err) {

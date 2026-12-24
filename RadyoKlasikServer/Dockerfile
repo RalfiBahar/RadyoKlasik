@@ -1,5 +1,5 @@
 # Node control-plane API for the self-hosted radio stack.
-FROM node:20-bookworm-slim
+FROM node:24-bookworm-slim
 
 # ffmpeg/ffprobe are needed by record.js (Phase 8) and the media ingest
 # pipeline (Phase 1); curl is used by the compose healthcheck.

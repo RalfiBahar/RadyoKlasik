@@ -1,6 +1,6 @@
 # Radyo Klasik Studio (DJ panel) — production image (Phase 9).
 # NEXT_PUBLIC_* values are baked in at build time, so they are build args.
-FROM node:20-bookworm-slim AS build
+FROM node:24-bookworm-slim AS build
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -12,6 +12,7 @@ ARG NEXT_PUBLIC_BASE_PATH=/panel
 # Empty = ask the API (stream.<domain>); dev sets it to Icecast on :8000.
 ARG NEXT_PUBLIC_STREAM_URL=""
 ARG NEXT_PUBLIC_STATION_NAME="Radyo Klasik Online"
+ARG NEXT_PUBLIC_REHEARSAL=false
 ARG NEXT_PUBLIC_AIR_LATENCY_MS=1650
 ARG NEXT_PUBLIC_BROADCAST_HOST=stream.radyoklasik.online
 ARG NEXT_PUBLIC_BROADCAST_PORT=8005
@@ -25,6 +26,7 @@ ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL \
     NEXT_PUBLIC_BASE_PATH=$NEXT_PUBLIC_BASE_PATH \
     NEXT_PUBLIC_STREAM_URL=$NEXT_PUBLIC_STREAM_URL \
     NEXT_PUBLIC_STATION_NAME=$NEXT_PUBLIC_STATION_NAME \
+    NEXT_PUBLIC_REHEARSAL=$NEXT_PUBLIC_REHEARSAL \
     NEXT_PUBLIC_AIR_LATENCY_MS=$NEXT_PUBLIC_AIR_LATENCY_MS \
     NEXT_PUBLIC_BROADCAST_HOST=$NEXT_PUBLIC_BROADCAST_HOST \
     NEXT_PUBLIC_BROADCAST_PORT=$NEXT_PUBLIC_BROADCAST_PORT \
@@ -35,7 +37,7 @@ ENV NEXT_PUBLIC_WS_URL=$NEXT_PUBLIC_WS_URL \
     NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:20-bookworm-slim
+FROM node:24-bookworm-slim
 WORKDIR /app
 ENV NODE_ENV=production PORT=3001 HOSTNAME=0.0.0.0 NEXT_TELEMETRY_DISABLED=1
 COPY --from=build /app/.next/standalone ./

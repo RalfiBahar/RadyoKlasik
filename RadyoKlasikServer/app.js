@@ -130,6 +130,9 @@ if (process.env.NODE_ENV !== "test") {
   app.ready = (async () => {
     try {
       await runMigrations();
+      require("./services/audioIdentity").indexLibrary().catch((error) =>
+        logger.error("Unable to index library audio", { error: String(error) })
+      );
     } catch (error) {
       logger.error("Unable to run database migrations", { error });
       console.error("Unable to run database migrations:", error);
