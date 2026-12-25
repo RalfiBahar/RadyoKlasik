@@ -33,7 +33,7 @@ export function LiveBreakdown({data}: {data: NonNullable<LiveAnalytics["breakdow
 
 type Programme = {
   id: string; kind: "schedule"|"mic"; title: string; begins: string; ends: string; airings: number;
-  hosts: {id:string; name:string}[]; networks:number; samples:number; regions:string[];
+  hosts: {id:string; name:string}[]; networks:number; samples:number; regions:string[]|null;
   peak:number|null; mean:number|null; hours:number|null; sessionMinutes:number|null; sessions:number;
   replays:number; trend: {at:string; listeners:number}[]|null;
 };
@@ -127,7 +127,7 @@ export function AudienceReports({period,recordings,onError}:{
         </summary>
         <div className="mt-3 border-t border-ink-700 pt-3 text-sm">
           {group==="airings" && <p>Hosts · {row.hosts.map(h=>h.name).join(", ") || "Unassigned"}</p>}
-          <p>{row.sessions} overlapping sessions · {row.sessionMinutes??0} session minutes · {row.regions.map(countryName).join(", ") || "No known countries"}</p>
+          <p>{row.sessions} overlapping sessions · {row.sessionMinutes??0} session minutes · {(row.regions || []).map(countryName).join(", ") || "No known countries"}</p>
           {group==="airings" && <Trend data={row} tz={tz}/>}
         </div>
       </details>)}

@@ -185,7 +185,7 @@ exports.exportCsv = async (req, res) => {
         (!req.query.kind || req.query.kind==="all" || item.kind===req.query.kind) &&
         [item.title,...item.hosts.map(h=>h.name)].join(" ").toLowerCase().includes(search)
       ).map(item=>({...item,
-        hosts:item.hosts.map(h=>h.name).join(" / "),regions:item.regions.join(" / ")}));
+        hosts:item.hosts.map(h=>h.name).join(" / "),regions:(item.regions||[]).join(" / ")}));
       columns=["title","kind","hosts","begins","ends","airings","peak","mean","samples","hours","networks","sessions","regions","sessionMinutes","replays"];
     } else if (type === "regional") {
       rows = await regionalData(range);

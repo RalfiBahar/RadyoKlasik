@@ -81,7 +81,7 @@ async function programmes(r, group="airings") {
     ) sn
     CROSS JOIN LATERAL (
       SELECT count(distinct "ipHash")::int networks,count(distinct id)::int sessions,
-        count(distinct country)::int countries, array_remove(array_agg(distinct country),null) regions,
+        count(distinct country)::int countries, coalesce(array_remove(array_agg(distinct country),null), '{}') regions,
         round(sum(extract(epoch FROM least(finish,upper(w))-greatest("startedAt",lower(w))))/60,1)::float AS "sessionMinutes"
       FROM unnest(g.windows) w JOIN "ListenerSessions" ON "startedAt"<upper(w)
         AND ("endedAt">lower(w) OR "endedAt" IS NULL)
