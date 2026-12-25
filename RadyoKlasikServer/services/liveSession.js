@@ -261,6 +261,7 @@ async function onHarborConnected() {
   clearFailback();
   clearConnectTimeout();
   onAir = true;
+  require("./analytics/programmes").mic(session, true);
   // Now that audio is flowing, apply the real mode (e.g. full takeover cut).
   await applyVars(state, session.prefs);
   // Remember the music-bed track that was airing so going off air restores it
@@ -290,6 +291,7 @@ async function onHarborConnected() {
 // session teardown after the configurable failback window unless audio returns.
 function onHarborDisconnected() {
   if (!isActive()) return getState();
+  require("./analytics/programmes").mic(session, false);
   onAir = false;
   stopLevelLoop();
   levels = { mic: 0 };
@@ -366,6 +368,7 @@ async function stop() {
 }
 
 function finalizeIdle() {
+  require("./analytics/programmes").mic(session, false);
   clearFailback();
   clearConnectTimeout();
   stopLevelLoop();
@@ -500,6 +503,8 @@ module.exports = {
   onHarborConnected,
   onHarborDisconnected,
   getState,
+  refreshAnalytics: () => onAir && require("./analytics/programmes").mic(session,true),
+  micAiring: () => session?.airing,
   isActive,
   isOnAir,
   isValidSession,

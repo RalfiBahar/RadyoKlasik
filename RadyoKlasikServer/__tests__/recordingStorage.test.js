@@ -168,7 +168,8 @@ it2("legacy listener URL: from disk while local, redirect to R2 once uploaded; p
   expect(part.body.equals(mp3.subarray(100, 200))).toBe(true);
 
   await rec.reload();
-  expect(rec.play_count).toBe(2);
+  // File reads and seeks do not prove that a recording played.
+  expect(rec.play_count).toBe(0);
 });
 
 it2("a public custom domain is used when R2_PUBLIC_BASE is set", async () => {

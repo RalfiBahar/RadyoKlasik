@@ -58,4 +58,10 @@ function durationFromBytes(bytes, kbps = Number(process.env.STREAM_BITRATE_KBPS 
   return Math.max(0, Math.round((b - BURST_BYTES) / ((kbps * 1000) / 8)));
 }
 
-module.exports = { deviceFromUserAgent, countryFromIp, hashIp, durationFromBytes };
+function bitrate(mount) {
+  if (mount === "/stream-hd") return 192;
+  if (mount === "/stream-low") return 64;
+  return Number(process.env.STREAM_BITRATE_KBPS || 128);
+}
+
+module.exports = { deviceFromUserAgent, countryFromIp, hashIp, durationFromBytes, bitrate };

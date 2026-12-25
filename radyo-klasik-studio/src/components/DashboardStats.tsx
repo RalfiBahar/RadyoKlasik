@@ -12,6 +12,7 @@ import type { LiveAnalytics, PlayoutStatus } from "@/lib/types";
 import { formatClock } from "@/lib/format";
 import { countryFlag, countryName } from "@/lib/geo";
 import { stationTime } from "@/lib/schedule";
+import { LiveBreakdown } from "./AudienceReports";
 import { Badge, EmptyState, StatCard } from "@/components/ui";
 
 const BROADCAST = {
@@ -77,7 +78,7 @@ export default function DashboardStats() {
           label="Online listeners"
           value={status?.listeners ?? "—"}
           accent
-          hint="Live from Icecast"
+          hint="Live streams including HLS"
         />
         <StatCard
           label="Source"
@@ -101,7 +102,7 @@ export default function DashboardStats() {
         />
         <StatCard
           label="Countries"
-          value={live ? live.countries24h.length : "—"}
+          value={live ? live.countryCount : "—"}
           hint="Listener countries, last 24 h"
         />
       </div>
@@ -184,6 +185,8 @@ export default function DashboardStats() {
         </section>
       </div>
 
+      {live?.breakdown && <LiveBreakdown data={live.breakdown} />}
+
       {/* Where listeners are (last 24 h) */}
       <section className="card">
         <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-400">
@@ -191,7 +194,7 @@ export default function DashboardStats() {
         </h2>
         {live && live.countries24h.length > 0 ? (
           <ul className="grid gap-x-6 gap-y-2 sm:grid-cols-2 lg:grid-cols-3">
-            {live.countries24h.map((c) => {
+            {live.countries24h.slice(0,20).map((c) => {
               const max = live.countries24h[0].sessions || 1;
               return (
                 <li key={c.country} title={`${c.sessions} sessions`}>

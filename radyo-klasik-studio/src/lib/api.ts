@@ -542,8 +542,8 @@ export function getLiveAnalytics(): Promise<LiveAnalytics> {
   return apiFetch("/api/v1/analytics/live");
 }
 
-export function getListenersReport(period: AnalyticsPeriod): Promise<ListenersReport> {
-  return apiFetch("/api/v1/analytics/listeners", { query: { period } });
+export function getListenersReport(period: AnalyticsPeriod, compare?: string): Promise<ListenersReport> {
+  return apiFetch("/api/v1/analytics/listeners", { query: { period, compare } });
 }
 
 export function getRegional(period: AnalyticsPeriod): Promise<{ items: RegionalRow[] }> {
@@ -571,10 +571,12 @@ export function getMonthlyTracks(months = 12): Promise<{ items: MonthlyRow[] }> 
 
 // Download a CSV export (needs the auth header, so fetch + blob, not a link).
 export async function downloadAnalyticsCsv(
-  type: "listeners" | "regional" | "hourly" | "devices" | "tracks",
-  period: AnalyticsPeriod
+  type: string,
+  period: AnalyticsPeriod,
+  trackType?: string,
+  filters?: {kind:string; search:string}
 ): Promise<void> {
-  const csv = await apiFetch<string>("/api/v1/analytics/export", { query: { type, period } });
+  const csv = await apiFetch<string>("/api/v1/analytics/export", { query: { type, period, trackType, ...filters } });
   const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
   const a = document.createElement("a");
   a.href = url;

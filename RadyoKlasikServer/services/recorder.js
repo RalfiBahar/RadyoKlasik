@@ -78,7 +78,7 @@ function status() {
 }
 
 // Start recording. Throws { code: "BUSY" } if one is already running.
-function start({ title, artist, album = "", artwork, startedBy = null, scheduled = null, onInterrupted } = {}) {
+function start({ title, artist, album = "", artwork, startedBy = null, scheduled = null, scheduledStart, onInterrupted } = {}) {
   if (current) {
     const err = new Error("Recording already in progress");
     err.code = "BUSY";
@@ -99,6 +99,10 @@ function start({ title, artist, album = "", artwork, startedBy = null, scheduled
     scheduled,
   };
   const job = current;
+  const programmes = require("./analytics/programmes");
+  const planned = scheduled && scheduledStart ? programmes.occurrence(scheduled.slotId, scheduledStart) : null;
+  const airingId = planned && !programmes.activeId()?.startsWith(planned)
+    ? planned : programmes.activeId() || require("./liveSession").micAiring();
 
   proc.on("message", async (message) => {
     if (message.status === "finished") {
@@ -121,6 +125,7 @@ function start({ title, artist, album = "", artwork, startedBy = null, scheduled
           duration: Math.floor(message.duration),
           size: fs.statSync(filePath).size / (1024 * 1024),
           play_count: 0,
+          airingId: airingId || null,
           date: new Date(),
         });
         lastResult = { ok: true, recordingId: rec.id, title: rec.title, at: new Date().toISOString() };

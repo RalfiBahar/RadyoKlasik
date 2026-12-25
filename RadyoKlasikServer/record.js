@@ -59,7 +59,8 @@ async function recordStream(url) {
   process.on("message", stop);
   try {
     await fs.promises.mkdir(RECORDINGS_DIR, { recursive: true });
-    const response = await axios.get(url, { responseType: "stream", signal: controller.signal });
+    const response = await axios.get(url, { responseType: "stream", signal: controller.signal,
+      headers: { "User-Agent": "RadyoKlasikRecorder/1" } });
     const startedAt = Date.now();
     source = response.data;
     // Keep a partial programme if the stream ends unexpectedly.

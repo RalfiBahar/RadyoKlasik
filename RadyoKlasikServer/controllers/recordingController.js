@@ -86,6 +86,8 @@ router.get("/status", adminRequired, (req, res) => {
   }
 });
 
+router.post("/progress", tokenRequired, require("../services/analytics/replays").progress);
+
 // Get recording file
 //token
 router.get("/recordings/:filename", tokenRequired, async (req, res) => {
@@ -103,8 +105,6 @@ router.get("/recordings/:filename", tokenRequired, async (req, res) => {
       return res.status(404).json({ error: "Recording file missing" });
     }
 
-    recording.play_count += 1;
-    await recording.save();
     logger.info("Retrieving recording file", {
       filename,
       play_count: recording.play_count,

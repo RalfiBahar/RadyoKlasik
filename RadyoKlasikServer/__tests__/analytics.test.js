@@ -225,3 +225,98 @@ afterAll(async () => {
   await ListenerSession.destroy({ where: { source: "hls" } });
   await sequelize.close();
 });
+
+describe("audience accuracy", () => {
+  const path = "/api/v1/analytics/";
+  const get = (name, period, extra = {}) => request(app).get(path + name).query({period,...extra}).set("Authorization",ADMIN);
+  const { Recording } = require("../models");
+  const date = "2022-05-20";
+  const filter = date+".."+date;
+  const midnight = new Date(date + "T00:00:00+03:00");
+  const time = m => new Date(+midnight + m * 60000);
+  const recId = "test-analytics-"+Date.now();
+  const id = require("crypto").randomUUID();
+  const play = (seconds, covered=seconds) => request(app).post("/recording/progress")
+    .set("Authorization",ADMIN).send({id,recording:recId,seconds,covered});
+  beforeAll(async () => {
+    await runMigrations();
+    await Recording.create({id:recId,filename:recId,stream:recId,title:"Replay",artist:"Test",date:midnight,
+      size:1,duration:20,play_count:0,airingId:"demo"});
+    await ListenerSession.create({externalId:"overnight",source:"caddy",mount:"/stream-hd",country:"TR",
+      startedAt:time(-10),endedAt:time(10),durationSec:1200,bytes:1e8,ipHash:"same"});
+    await ListenerSnapshot.bulkCreate([{at:time(0),listeners:3},{at:time(2),listeners:5}]);
+    await sequelize.query(`INSERT INTO "AudienceAirings" VALUES
+      ('demo','schedule','Matinee','show','[{"id":"dj","name":"Ada"}]',:start,:end)`,
+      {replacements:{start:midnight,end:time(5)}});
+  });
+  afterAll(async()=>{
+    await sequelize.query(`DELETE FROM "AudienceDays" WHERE day IN ('2022-05-19','2022-05-20');
+      DELETE FROM "AudienceAirings" WHERE id='demo'; DELETE FROM "ReplayVisits" WHERE recording='${recId}'`);
+    await Recording.destroy({where:{id:recId}});
+  });
+  test("quality-specific duration and staff exclusion",()=>{
+    for(const [uri,kbps] of [["/stream",128],["/stream-low",64],["/stream-hd",192]]) {
+      expect(collector.sessionFromCaddyLine(caddyLine({uri,size:65535+125*kbps*104})).durationSec).toBe(104);
+    }
+    expect(collector.sessionFromCaddyLine(caddyLine({uri:"/stream?t=5&rk_monitor=1"}))).toBeNull();
+    expect(collector.clientDetails({userAgent:"RadyoKlasikRecorder/1"},"/stream")).toBeNull();
+    const previousProxy = process.env.STREAM_PROXY_IP;
+    process.env.STREAM_PROXY_IP = "172.31.248.10";
+    try {
+      expect(collector.clientDetails({
+        ip:"172.31.248.10", userAgent:"RKProxy/85.105.1.1//Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)",
+      },"/stream")).toMatchObject({country:"TR", device:"iPhone", mount:"/stream"});
+      expect(collector.clientDetails({
+        ip:"172.31.248.10", userAgent:"RKProxy/{http.request.client_ip}//Mozilla/5.0 (Windows NT 10.0)",
+      },"/stream")).toMatchObject({country:null, device:"Desktop"});
+      expect(collector.clientDetails({
+        ip:"172.31.248.10", userAgent:"RKProxy/85.105.1.1/1/Mozilla/5.0",
+      },"/stream")).toBeNull();
+    } finally {
+      if (previousProxy == null) delete process.env.STREAM_PROXY_IP;
+      else process.env.STREAM_PROXY_IP = previousProxy;
+    }
+  });
+  test("midnight clipping, empty buckets, comparisons and invalid dates",async()=>{
+    const res=await get("listeners",filter);
+    expect(res.status).toBe(200);
+    expect(res.body.kpis).toMatchObject({totalSessions:1,avgListeningMinutes:10,totalGb:0.05,avgListeners:4,avgSessionsPerHour:0});
+    expect(res.body.series).toHaveLength(24);
+    expect(res.body.series[1].avg).toBeNull();
+    expect((await get("hourly",filter)).body.items[0]).toMatchObject({sessions:0,listeningHours:0.17});
+    expect((await get("listeners",filter,{compare:"previous"})).body.kpis.avgListeningMinutes).toBe(10);
+    expect((await get("listeners",filter,{compare:"year"})).body.kpis.totalSessions).toBe(0);
+    expect((await get("listeners","2022-02-30..2022-03-01")).status).toBe(400);
+    expect((await get("streams",filter)).body.items[0].mount).toBe("/stream-hd");
+  });
+  test("file range requests do not count, visit progress is idempotent and completion needs coverage",async()=>{
+    expect((await play(0)).status).toBe(204);
+    expect((await play(20)).status).toBe(400);
+    await sequelize.query(`UPDATE "ReplayVisits" SET started=:start WHERE id=:id`,{replacements:{start:time(2),id}});
+    expect((await play(15,6)).status).toBe(204);
+    expect((await get("replays",filter)).body.items[0]).toMatchObject({plays:1,completions:0});
+    await Promise.all([play(19),play(19),play(6)]);
+    expect((await Recording.findByPk(recId)).play_count).toBe(1);
+    expect((await get("replays",filter)).body.items[0]).toMatchObject({plays:1,completions:1,completionRate:100});
+  });
+  test("host, programme and occurrence use only the time on air",async()=>{
+    for (const group of ["airings","djs","shows"]) {
+      const res=await get("programmes",filter,{group});
+      expect(res.status).toBe(200);
+      expect(res.body.items[0]).toMatchObject({title:group==="djs"?"Ada":"Matinee",peak:5,mean:4,
+        replays:1,networks:1,regions:["TR"],sessionMinutes:5});
+      expect((await get("export",filter,{type:group})).status).toBe(200);
+    }
+    for(const type of ["summary","listeners","hourly","devices","regional","streams","replays"])
+      expect((await get("export","2022-05",{type})).status).toBe(200);
+  });
+  test("permanent daily aggregates survive pruning and repeat cleanup",async()=>{
+    const { archive } = require("../services/analytics/history");
+    await archive(400);
+    await archive(400);
+    const res=await get("listeners","2022-05");
+    expect(res.body.archived).toBe(true);
+    expect(res.body.kpis).toMatchObject({peakListeners:5,avgListeners:4,totalSessions:1,totalGb:0.1,uniqueListeners:null});
+    expect((await ListenerSession.count({where:{externalId:"overnight"}}))).toBe(0);
+  });
+});

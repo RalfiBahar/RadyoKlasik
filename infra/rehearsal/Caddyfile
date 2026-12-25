@@ -19,6 +19,7 @@ http://localhost {
 	@audio path /stream /stream-hd /stream-low
 	handle @audio {
 		reverse_proxy icecast:8000 {
+			header_up User-Agent "RKProxy/{client_ip}/{http.request.uri.query.rk_monitor}/{http.request.header.User-Agent}"
 			flush_interval -1
 		}
 	}
@@ -29,8 +30,8 @@ http://localhost {
 		}
 		format json
 	}
-	# Only log live stream requests. Other paths can contain auth tokens.
-	@private not path /stream /stream-hd /stream-low
+	# Include audio segments only. All other paths may contain credentials.
+	@private not path /stream /stream-hd /stream-low /hls/*.ts
 	log_skip @private
 	handle_path /hls/* {
 		root * /srv/hls

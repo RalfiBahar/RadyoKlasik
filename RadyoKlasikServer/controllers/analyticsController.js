@@ -7,172 +7,10 @@ const logger = require("../logger");
 // sessions / listening time / GB, regional, hourly, devices, track reports,
 // monthly tracks, CSV export. All periods are station-local (settings.timezone).
 
-const PERIODS = new Set(["today", "yesterday", "7d", "30d"]);
-
-// Resolve ?period= into a station-local [from, to) range + chart bucket.
-// Accepts today | yesterday | 7d | 30d | YYYY-MM (a calendar month).
-async function resolveRange(period = "today") {
-  const tz = settings.get("timezone");
-  let sql;
-  let bucket = "hour";
-  const month = /^\d{4}-\d{2}$/.test(period) ? period : null;
-  if (month) {
-    bucket = "day";
-    sql = `SELECT (CAST(:month || '-01' AS timestamp) AT TIME ZONE :tz) AS "from",
-                  ((CAST(:month || '-01' AS timestamp) + interval '1 month') AT TIME ZONE :tz) AS "to"`;
-  } else {
-    if (!PERIODS.has(period)) period = "today";
-    const days = { today: [0, 1], yesterday: [-1, 0], "7d": [-6, 1], "30d": [-29, 1] }[period];
-    if (period === "7d" || period === "30d") bucket = "day";
-    sql = `SELECT ((date_trunc('day', now() AT TIME ZONE :tz) + make_interval(days => :d0)) AT TIME ZONE :tz) AS "from",
-                  ((date_trunc('day', now() AT TIME ZONE :tz) + make_interval(days => :d1)) AT TIME ZONE :tz) AS "to"`;
-    const [row] = await sequelize.query(sql, {
-      replacements: { tz, d0: days[0], d1: days[1] },
-      type: QueryTypes.SELECT,
-    });
-    return { ...row, bucket, tz, period };
-  }
-  const [row] = await sequelize.query(sql, {
-    replacements: { tz, month },
-    type: QueryTypes.SELECT,
-  });
-  return { ...row, bucket, tz, period: month };
-}
-
-function q(sql, replacements) {
-  return sequelize.query(sql, { replacements, type: QueryTypes.SELECT });
-}
-
-const round = (n, d = 1) => Math.round((Number(n) || 0) * 10 ** d) / 10 ** d;
-
-// Sessions that ENDED in the range, plus direct sessions still open (so a
-// long-running listener isn't invisible until they leave).
-const SESSION_WHERE = `(("endedAt" >= :from AND "endedAt" < :to)
-  OR ("endedAt" IS NULL AND "startedAt" < :to))`;
-
-async function listenersData(range) {
-  const r = { from: range.from, to: range.to, tz: range.tz, bucket: range.bucket };
-  const [series, [snap], [sess]] = await Promise.all([
-    q(
-      `SELECT date_trunc(:bucket, at AT TIME ZONE :tz) AS t,
-              round(avg(listeners)::numeric, 2) AS avg, max(listeners) AS peak
-         FROM "ListenerSnapshots" WHERE at >= :from AND at < :to
-        GROUP BY 1 ORDER BY 1`,
-      r
-    ),
-    q(
-      `SELECT coalesce(max(listeners), 0) AS peak,
-              coalesce(avg(listeners), 0) AS avg,
-              coalesce(sum(listeners), 0) / 60.0 AS hours
-         FROM "ListenerSnapshots" WHERE at >= :from AND at < :to`,
-      r
-    ),
-    q(
-      `SELECT count(*) AS sessions,
-              count(DISTINCT "ipHash") AS unique,
-              coalesce(avg("durationSec"), 0) / 60.0 AS "avgMinutes",
-              coalesce(sum("durationSec"), 0) / 3600.0 AS hours,
-              coalesce(sum(bytes), 0) / 1e9 AS gb
-         FROM "ListenerSessions" WHERE ${SESSION_WHERE}`,
-      r
-    ),
-  ]);
-  const spanHours = Math.max(1, (new Date(range.to) - new Date(range.from)) / 3600000);
-  return {
-    period: range.period,
-    from: range.from,
-    to: range.to,
-    bucket: range.bucket,
-    timezone: range.tz,
-    series: series.map((s) => ({
-      t: s.t,
-      avg: Number(s.avg),
-      peak: Number(s.peak),
-    })),
-    kpis: {
-      peakListeners: Number(snap.peak),
-      avgListeners: round(snap.avg, 2),
-      // Listening hours from the minute snapshots cover everyone, including
-      // listeners whose session hasn't ended yet.
-      listeningHours: round(snap.hours, 1),
-      totalSessions: Number(sess.sessions),
-      uniqueListeners: Number(sess.unique),
-      avgSessionsPerHour: round(Number(sess.sessions) / spanHours, 2),
-      avgListeningMinutes: round(sess.avgMinutes, 1),
-      sessionHours: round(sess.hours, 1),
-      totalGb: round(sess.gb, 3),
-    },
-  };
-}
-
-async function regionalData(range) {
-  const rows = await q(
-    `SELECT coalesce(country, '??') AS country, count(*) AS sessions,
-            count(DISTINCT "ipHash") AS unique,
-            coalesce(sum("durationSec"), 0) / 3600.0 AS hours
-       FROM "ListenerSessions" WHERE ${SESSION_WHERE}
-      GROUP BY 1 ORDER BY sessions DESC`,
-    { from: range.from, to: range.to }
-  );
-  const total = rows.reduce((s, r) => s + Number(r.sessions), 0) || 1;
-  return rows.map((r) => ({
-    country: r.country === "??" ? null : r.country,
-    sessions: Number(r.sessions),
-    uniqueListeners: Number(r.unique),
-    listeningHours: round(r.hours, 1),
-    pct: round((100 * Number(r.sessions)) / total, 1),
-  }));
-}
-
-async function hourlyData(range) {
-  const r = { from: range.from, to: range.to, tz: range.tz };
-  const [sess, snaps] = await Promise.all([
-    q(
-      `SELECT extract(hour FROM "startedAt" AT TIME ZONE :tz)::int AS hour,
-              count(*) AS sessions,
-              coalesce(avg("durationSec"), 0) / 60.0 AS "avgMinutes",
-              coalesce(sum("durationSec"), 0) / 3600.0 AS hours
-         FROM "ListenerSessions" WHERE ${SESSION_WHERE}
-        GROUP BY 1`,
-      r
-    ),
-    q(
-      `SELECT extract(hour FROM at AT TIME ZONE :tz)::int AS hour,
-              avg(listeners) AS avg, max(listeners) AS peak
-         FROM "ListenerSnapshots" WHERE at >= :from AND at < :to
-        GROUP BY 1`,
-      r
-    ),
-  ]);
-  const byHour = (list) => Object.fromEntries(list.map((x) => [x.hour, x]));
-  const s = byHour(sess);
-  const n = byHour(snaps);
-  return Array.from({ length: 24 }, (_, hour) => ({
-    hour,
-    sessions: Number(s[hour]?.sessions || 0),
-    avgListeningMinutes: round(s[hour]?.avgMinutes, 1),
-    listeningHours: round(s[hour]?.hours, 1),
-    avgListeners: round(n[hour]?.avg, 2),
-    peakListeners: Number(n[hour]?.peak || 0),
-  }));
-}
-
-async function devicesData(range) {
-  const rows = await q(
-    `SELECT coalesce(device, 'Unknown') AS device, count(*) AS sessions,
-            coalesce(avg("durationSec"), 0) / 60.0 AS "avgMinutes"
-       FROM "ListenerSessions" WHERE ${SESSION_WHERE}
-      GROUP BY 1 ORDER BY sessions DESC`,
-    { from: range.from, to: range.to }
-  );
-  const total = rows.reduce((s, r) => s + Number(r.sessions), 0) || 1;
-  return rows.map((r) => ({
-    device: r.device,
-    sessions: Number(r.sessions),
-    avgListeningMinutes: round(r.avgMinutes, 1),
-    pct: round((100 * Number(r.sessions)) / total, 1),
-  }));
-}
+const { resolveRange, q, listenersData, regionalData, devicesData, streamsData, hourlyData } =
+  require("../services/analytics/reports");
+const { programmes } = require("../services/analytics/programmes");
+const { replays } = require("../services/analytics/replays");
 
 async function tracksData(range, { type, limit = 100 } = {}) {
   const rows = await q(
@@ -201,9 +39,10 @@ async function tracksData(range, { type, limit = 100 } = {}) {
 function handler(fn) {
   return async (req, res) => {
     try {
-      const range = await resolveRange(String(req.query.period || "today"));
+      const range = await resolveRange(String(req.query.period || "today"), String(req.query.compare || ""));
       return res.json(await fn(range, req));
     } catch (err) {
+      if (err.status===400) return res.status(400).json({error:err.message});
       logger.error("analytics query failed", { error: String(err) });
       return res.status(500).json({ error: String(err) });
     }
@@ -211,6 +50,9 @@ function handler(fn) {
 }
 
 // GET /api/v1/analytics/listeners?period=
+exports.streams = handler(async range => ({items:await streamsData(range)}));
+exports.replays = handler(async range => ({items:await replays(range)}));
+exports.programmes = handler(async (range,req) => ({timezone:range.tz,items:await programmes(range,req.query.group)}));
 exports.listeners = handler((range) => listenersData(range));
 // GET /api/v1/analytics/regional?period=
 exports.regional = handler(async (range) => ({ period: range.period, items: await regionalData(range) }));
@@ -263,9 +105,9 @@ exports.monthly = async (req, res) => {
 // GET /api/v1/analytics/live -> listeners now + recent countries/devices
 exports.live = async (req, res) => {
   try {
-    let listeners = null;
+    let listeners = null, breakdown = null;
     try {
-      listeners = await require("../services/analytics/collector").liveListeners();
+      ({listeners, breakdown} = await require("../services/analytics/collector").liveAudience());
     } catch (_) {
       listeners = null;
     }
@@ -273,7 +115,7 @@ exports.live = async (req, res) => {
     const countries = await q(
       `SELECT country, count(*) AS sessions FROM "ListenerSessions"
         WHERE (("endedAt" >= :since) OR "endedAt" IS NULL) AND country IS NOT NULL
-        GROUP BY 1 ORDER BY 2 DESC LIMIT 20`,
+        GROUP BY 1 ORDER BY 2 DESC`,
       { since }
     );
     const recent = await q(
@@ -283,7 +125,7 @@ exports.live = async (req, res) => {
       {}
     );
     return res.json({
-      listeners,
+      listeners, breakdown, countryCount: countries.length,
       timezone: settings.get("timezone"),
       countries24h: countries.map((c) => ({ country: c.country, sessions: Number(c.sessions) })),
       lastPlayed: recent.map((r) => ({
@@ -305,8 +147,9 @@ exports.live = async (req, res) => {
 function toCsv(rows, columns) {
   const esc = (v) => {
     if (v == null) return "";
-    const s = v instanceof Date ? v.toISOString() : String(v);
-    return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+    let s = v instanceof Date ? v.toISOString() : String(v);
+    if (typeof v==="string" && /^\s*[=+@-]/.test(s)) s="'"+s;
+    return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   };
   return [columns.join(","), ...rows.map((r) => columns.map((c) => esc(r[c])).join(","))].join("\n");
 }
@@ -315,10 +158,36 @@ function toCsv(rows, columns) {
 exports.exportCsv = async (req, res) => {
   try {
     const type = String(req.query.type || "listeners");
-    const range = await resolveRange(String(req.query.period || "today"));
+    const range = await resolveRange(String(req.query.period || "today"), String(req.query.compare || ""));
     let rows;
     let columns;
-    if (type === "regional") {
+    if (type === "summary") {
+      const data = await listenersData(range);
+      const [replay] = await q(`SELECT count(*)::int plays, coalesce(sum(seconds),0)::int seconds,
+        count(*) FILTER (WHERE completed)::int completions FROM "ReplayVisits"
+        WHERE qualified AND started>= :from AND started< :until`,range);
+      const [old] = await q(`SELECT coalesce(sum(plays),0)::int plays,coalesce(sum(replay_seconds),0)::int seconds,
+        coalesce(sum(completed),0)::int completions FROM "AudienceDays"
+        WHERE day>=(:from::timestamptz AT TIME ZONE :tz)::date AND day<(:until::timestamptz AT TIME ZONE :tz)::date`,range);
+      rows = [{period:range.period, timezone:range.tz, from:range.from, until:range.until,
+        samples:data.samples,expectedSamples:data.expected, ...data.kpis, replayPlays:replay.plays+old.plays,
+        replaySeconds:replay.seconds+old.seconds, replayCompletions:replay.completions+old.completions}];
+      columns = Object.keys(rows[0]);
+    } else if (type === "streams") {
+      rows=await streamsData(range);
+      columns=["mount","sessions","uniqueListeners","listeningHours","avgListeningMinutes","pct"];
+    } else if (type === "replays") {
+      rows=await replays(range);
+      columns=["title","artist","show","plays","minutes","avgMinutes","completions","completionRate"];
+    } else if (["airings","shows","djs"].includes(type)) {
+      const search = String(req.query.search || "").toLowerCase();
+      rows=(await programmes(range,type)).filter(item =>
+        (!req.query.kind || req.query.kind==="all" || item.kind===req.query.kind) &&
+        [item.title,...item.hosts.map(h=>h.name)].join(" ").toLowerCase().includes(search)
+      ).map(item=>({...item,
+        hosts:item.hosts.map(h=>h.name).join(" / "),regions:item.regions.join(" / ")}));
+      columns=["title","kind","hosts","begins","ends","airings","peak","mean","samples","hours","networks","sessions","regions","sessionMinutes","replays"];
+    } else if (type === "regional") {
       rows = await regionalData(range);
       columns = ["country", "sessions", "uniqueListeners", "listeningHours", "pct"];
     } else if (type === "hourly") {
@@ -328,12 +197,12 @@ exports.exportCsv = async (req, res) => {
       rows = await devicesData(range);
       columns = ["device", "sessions", "avgListeningMinutes", "pct"];
     } else if (type === "tracks") {
-      rows = await tracksData(range, { limit: 1000 });
+      rows = await tracksData(range, { type: req.query.trackType || null, limit: null });
       columns = ["title", "artist", "album", "type", "plays", "requested", "lastPlayed"];
-    } else {
+    } else if (type === "listeners") {
       rows = (await listenersData(range)).series;
-      columns = ["t", "avg", "peak"];
-    }
+      columns = ["t", "avg", "peak", "samples"];
+    } else return res.status(400).json({error:"Unknown export"});
     res.setHeader("Content-Type", "text/csv; charset=utf-8");
     res.setHeader(
       "Content-Disposition",
@@ -341,6 +210,7 @@ exports.exportCsv = async (req, res) => {
     );
     return res.send(toCsv(rows, columns));
   } catch (err) {
+    if (err.status===400) return res.status(400).json({error:err.message});
     logger.error("analytics export failed", { error: String(err) });
     return res.status(500).json({ error: String(err) });
   }

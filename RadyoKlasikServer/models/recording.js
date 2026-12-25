@@ -45,6 +45,7 @@ const Recording = sequelize.define(
       type: DataTypes.INTEGER,
       allowNull: true,
     },
+    airingId: { type: DataTypes.TEXT, allowNull: true },
     special: {
       type: DataTypes.STRING,
       allowNull: true,

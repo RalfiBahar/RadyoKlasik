@@ -33,6 +33,11 @@
 		header @segment Cache-Control "public, max-age=60"
 		file_server
 	}
+	# Supply live client information only to the private Icecast service.
+	@audio path /stream /stream-low /stream-hd
+	reverse_proxy @audio icecast:8000 {
+		header_up User-Agent "RKProxy/{client_ip}/{http.request.uri.query.rk_monitor}/{http.request.header.User-Agent}"
+	}
 	reverse_proxy icecast:8000
 }
 

@@ -166,6 +166,7 @@ async function syncRecording(windows, activeId, now, recorder) {
     title: titleFor(slot),
     startedBy: "Schedule",
     scheduled: { slotId: slot.id, key, endsAt },
+    scheduledStart: due.start,
     async onInterrupted() {
       // Let an unavailable stream retry on a later tick. A delayed exit
       // must not undo the marker for a different occurrence.
@@ -199,7 +200,7 @@ async function loadSlots() {
       {
         model: Show,
         as: "show",
-        include: [{ model: User, as: "hosts", attributes: ["id"] }],
+        include: [{ model: User, as: "hosts", attributes: ["id","username","displayName"] }],
       },
       { model: Playlist, as: "playlist", attributes: ["id", "name"] },
     ],
@@ -239,6 +240,10 @@ async function resolveSchedule(now) {
   const previous = JSON.stringify(getNow());
   active = next;
   upcoming = plan.next;
+  if (process.env.ANALYTICS_ENABLED !== "false") {
+    await require("./analytics/programmes").onSchedule(found, now)
+      .catch(err => logger.warn("Programme analytics unavailable", { error: String(err) }));
+  }
   try {
     await syncRecording(plan.windows, active?.slot.id, now.getTime(), require("./recorder"));
   } catch (err) {

@@ -87,7 +87,7 @@ export default function Monitor({ nowPlaying, deck, leadMs, onLeadChange, token,
     const el = audioRef.current;
     if (mode !== "listen" || !streams || !el) return;
     let active = true;
-    el.src = `${streams[quality]}?t=${Date.now()}`;
+    el.src = `${streams[quality]}?t=${Date.now()}&rk_monitor=1`;
     el.play().catch(() => {
       if (!active) return;
       stop();

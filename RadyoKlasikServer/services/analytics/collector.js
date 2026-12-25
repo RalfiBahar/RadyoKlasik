@@ -8,6 +8,7 @@ const {
   countryFromIp,
   hashIp,
   durationFromBytes,
+  bitrate,
 } = require("./classify");
 const logger = require("../../logger");
 
@@ -25,7 +26,7 @@ const logger = require("../../logger");
 // Plus a once-a-minute snapshot of the Icecast listener count.
 
 const MIN_SESSION_SEC = Number(process.env.ANALYTICS_MIN_SESSION_SEC || 5);
-const STREAM_PATH_RE = /^\/stream[\w-]*(\?|$)/;
+const STREAM_PATH_RE = /^\/stream(?:-hd|-low)?(\?|$)/;
 const HLS_SEGMENT_RE = /^\/hls\/[\w-]+\.ts(\?|$)/;
 // HLS players fetch a segment every few seconds; a gap longer than this ends
 // the session, and a client seen within HLS_ACTIVE_SEC counts as listening now.
@@ -51,19 +52,22 @@ function sessionFromCaddyLine(line) {
   if (!r || r.method !== "GET" || d.status !== 200) return null;
   const uri = String(r.uri || "");
   if (!STREAM_PATH_RE.test(uri)) return null;
+  const path = uri.split("?")[0];
+  if (new URLSearchParams(uri.split("?")[1]).get("rk_monitor") === "1") return null;
 
   const bytes = Number(d.size) || 0;
   // Caddy reports duration 0 for proxied streams, so fall back to bytes.
-  const dur = Number(d.duration) > 1 ? Math.round(Number(d.duration)) : durationFromBytes(bytes);
+  const dur = Number(d.duration) > 1 ? Math.round(Number(d.duration)) : durationFromBytes(bytes, bitrate(path));
   if (dur < MIN_SESSION_SEC) return null;
 
   const ip = r.client_ip || r.remote_ip || null;
   const ua = (r.headers && r.headers["User-Agent"] && r.headers["User-Agent"][0]) || null;
+  if (ua?.startsWith("RadyoKlasikRecorder/")) return null;
   const endedAt = new Date(Number(d.ts) * 1000);
   return {
     externalId: `caddy:${crypto.createHash("sha1").update(line).digest("hex")}`,
     source: "caddy",
-    mount: uri.split("?")[0],
+    mount: path,
     ipHash: hashIp(ip),
     country: countryFromIp(ip),
     device: deviceFromUserAgent(ua),
@@ -145,9 +149,57 @@ function activeHlsListeners(now = Date.now()) {
   return n;
 }
 
-// Everyone listening now: Icecast mounts + HLS.
+function clientDetails(c, mount) {
+  // The upstream tag is trusted only on our proxy connection. Never persist it.
+  const ua = c.userAgent || "";
+  const proxy = c.ip === process.env.STREAM_PROXY_IP;
+  const tag = proxy && /^RKProxy\/([^/]*)\/([^/]*)\/(.*)$/.exec(ua);
+  const agent = tag ? tag[3] : ua;
+  if (tag?.[2] === "1" || agent.startsWith("RadyoKlasikRecorder/")) return null;
+  // Ignore an unexpanded Caddy placeholder; Icecast still sees the proxy.
+  const tagged = tag && tag[1] && !tag[1].includes("{") ? tag[1] : null;
+  const ip = tagged || (proxy ? null : c.ip);
+  return { country: countryFromIp(ip), device: deviceFromUserAgent(agent), mount };
+}
+
+let pendingAudience;
+async function readAudience() {
+  const entries = [];
+  if (process.env.ICECAST_ADMIN_PASSWORD) {
+    const streams = await mounts();
+    await Promise.all(streams.filter(m => STREAM_PATH_RE.test(m)).map(async mount => {
+      for (const client of await listClients(mount)) {
+        const details = clientDetails(client, mount);
+        if (details) entries.push(details);
+      }
+    }));
+  } else {
+    return { listeners: await icecastStatus.getListenerCount() + activeHlsListeners(), breakdown: null };
+  }
+  for (const c of hlsClients.values()) {
+    if (Date.now() - c.last <= HLS_ACTIVE_SEC * 1000)
+      entries.push({ country: countryFromIp(c.ip), device: deviceFromUserAgent(c.ua), mount: "/hls" });
+  }
+  const group = field => {
+    const counts = new Map();
+    for (const row of entries) counts.set(row[field], (counts.get(row[field]) || 0) + 1);
+    return [...counts].map(([name, listeners]) => ({ name, listeners })).sort((a, b) => b.listeners - a.listeners);
+  };
+  return { listeners: entries.length, breakdown: {
+    countries: group("country"), devices: group("device"), streams: group("mount"),
+  } };
+}
+function liveAudience() {
+  if (!pendingAudience) {
+    pendingAudience = readAudience().finally(() => {
+      const timer = setTimeout(() => { pendingAudience = null; }, 1000);
+      timer.unref?.();
+    });
+  }
+  return pendingAudience;
+}
 async function liveListeners() {
-  return (await icecastStatus.getListenerCount()) + activeHlsListeners();
+  return (await liveAudience()).listeners;
 }
 
 let logOffset = 0;
@@ -257,12 +309,17 @@ async function syncIcecastClients(now = new Date()) {
     const clients = await listClients(mount);
     if (!clients) return; // no admin password configured
     for (const c of clients) {
-      if (!c.id || (proxyIp && c.ip === proxyIp)) continue;
-      // Minute-rounded start keeps the key stable across polls.
-      const startMs = Math.floor((now.getTime() - c.connected * 1000) / 60000) * 60000;
-      const externalId = `icecast:${mount}:${c.id}:${startMs}`;
+      if (!c.id || (proxyIp && c.ip === proxyIp) || c.userAgent?.startsWith("RKProxy/") ||
+          c.userAgent?.startsWith("RadyoKlasikRecorder/")) continue;
+      const startMs = now.getTime() - c.connected * 1000;
+      const prefix = `icecast:${mount}:${c.id}:`;
+      const existing = await ListenerSession.findOne({ where: {
+        externalId: { [Op.startsWith]: prefix }, endedAt: null,
+        startedAt: { [Op.between]: [new Date(startMs - 3000), new Date(startMs + 3000)] },
+      } });
+      const externalId = existing?.externalId || prefix + startMs;
       seen.add(externalId);
-      const bytes = Math.round((c.connected * Number(process.env.STREAM_BITRATE_KBPS || 128) * 1000) / 8);
+      const bytes = Math.round((c.connected * bitrate(mount) * 1000) / 8);
       const [row, created] = await ListenerSession.findOrCreate({
         where: { externalId },
         defaults: {
@@ -296,6 +353,7 @@ async function syncIcecastClients(now = new Date()) {
 // --- Snapshots ---------------------------------------------------------------
 
 async function snapshot(now = new Date()) {
+  require("../liveSession").refreshAnalytics();
   const listeners = await liveListeners();
   const at = new Date(Math.floor(now.getTime() / 60000) * 60000);
   await models().ListenerSnapshot.upsert({ at, listeners });
@@ -332,10 +390,7 @@ function stop() {
 
 // Purge sessions older than the retention window (default 400 days).
 async function prune(days = Number(process.env.ANALYTICS_RETENTION_DAYS || 400)) {
-  const cutoff = new Date(Date.now() - days * 86400000);
-  const { ListenerSession, ListenerSnapshot } = models();
-  await ListenerSession.destroy({ where: { startedAt: { [Op.lt]: cutoff } } });
-  await ListenerSnapshot.destroy({ where: { at: { [Op.lt]: cutoff } } });
+  await require("./history").archive(days);
 }
 
 function _resetCaddyOffset() {
@@ -352,6 +407,9 @@ module.exports = {
   flushIdleHls,
   activeHlsListeners,
   liveListeners,
+  liveAudience,
+  clientDetails,
+  bitrate,
   syncIcecastClients,
   snapshot,
   start,

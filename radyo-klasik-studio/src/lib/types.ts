@@ -251,13 +251,18 @@ export interface ListenersReport {
   to: string;
   bucket: "hour" | "day";
   timezone: string;
-  series: { t: string; avg: number; peak: number }[];
+  until: string;
+  generatedAt: string;
+  samples: number;
+  expected: number;
+  archived: boolean;
+  series: { t: string; avg: number | null; peak: number | null; samples: number }[];
   kpis: {
-    peakListeners: number;
-    avgListeners: number;
+    peakListeners: number | null;
+    avgListeners: number | null;
     listeningHours: number;
     totalSessions: number;
-    uniqueListeners: number;
+    uniqueListeners: number | null;
     avgSessionsPerHour: number;
     avgListeningMinutes: number;
     sessionHours: number;
@@ -278,8 +283,8 @@ export interface HourlyRow {
   sessions: number;
   avgListeningMinutes: number;
   listeningHours: number;
-  avgListeners: number;
-  peakListeners: number;
+  avgListeners: number | null;
+  peakListeners: number | null;
 }
 
 export interface DeviceRow {
@@ -307,7 +312,10 @@ export interface MonthlyRow {
   topTrack: { title: string; artist: string | null; plays: number } | null;
 }
 
+export interface AudienceEntry { name: string | null; listeners: number }
 export interface LiveAnalytics {
+  countryCount: number;
+  breakdown: { countries: AudienceEntry[]; devices: AudienceEntry[]; streams: AudienceEntry[] } | null;
   listeners: number | null;
   timezone: string;
   countries24h: { country: string; sessions: number }[];
