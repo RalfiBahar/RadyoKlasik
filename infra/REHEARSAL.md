@@ -1,8 +1,23 @@
 # Rehearse a show on this Mac
 
-Open the [station panel](http://localhost:8787/panel/login) and the [listener site](http://localhost:8787/) in two browser tabs on this Mac. Look for **PRIVATE REHEARSAL** on both. The rehearsal has its own database, audio, staff login, schedule, chat and recordings. Its only published port is `127.0.0.1:8787`. Other devices, including a phone on the same Wi-Fi, cannot tune in. Anyone who can use this Mac can open the local listener page.
+Open the [station panel](http://localhost:8787/panel/login) and the [listener site](http://localhost:8787/) in two browser tabs on this Mac. Look for **PRIVATE REHEARSAL** on both. The rehearsal has its own database, audio, staff login, schedule, chat and recordings. Its only published port is `127.0.0.1:8787`. Other devices, including a phone on the same Wi-Fi, cannot tune in by default. Anyone who can use this Mac can open the local listener page.
 
 Start at low headphone volume. The starter library plays test tones. Leave the listener paused while speaking so you do not hear a delayed second copy of yourself.
+
+## Test the live player on an iPhone
+
+Use a trusted private Wi-Fi network. This temporary link uses unencrypted HTTP, including the pairing code and audio. Keep the Mac awake and avoid broadcasting anything sensitive during testing. The phone page never needs a station login.
+
+With the private rehearsal already running, run `node infra/rehearsal/phone.mjs` from the RadyoKlasik repository on the Mac with Node 22 or later. It uses the private IPv4 address on `en0` by default. If Wi-Fi uses another interface, pass its name as the last argument.
+
+1. Open [phone controls on the Mac](http://127.0.0.1:8789/). Scan the QR code if available or type the displayed address into Safari. Enter the eight digits from the Mac. Pair Chrome separately using the same address and code. If the page cannot open, confirm both devices are on the same subnet and the Wi-Fi network allows devices to talk to each other.
+2. Test one browser at a time. Tap **Listen live**, lock the phone for a minute, check the title in Control Center and try pause and resume. Note any difference between the screen controls and actual sound.
+3. Check the artwork. Tracks with a cover should display it. Missing or unavailable images should show the square Klasik logo. After a stream error, tap play to try again. Repeat in the second browser.
+4. Click **Stop phone testing** on the Mac or press Control-C in the helper terminal. It closes automatically after two hours. Restart only the helper to get a fresh code.
+
+The helper serves the rehearsal's live page on port 8788, rewrites its localhost URLs and exposes the regular 128 kbps stream, basic track metadata and the current track's cover. It uses a sample announcement and hides navigation. The panel, archive, chat and phone controls stay off this link. Listening can appear in local rehearsal statistics through the Mac.
+
+To try a new listener without rebuilding the running rehearsal, use `node infra/rehearsal/phone.mjs en0 /path/to/private-listener-build`. Point it at the isolated website directory containing `public` and `.next` built with private rehearsal mode enabled and both the API and stream on `http://localhost:8787`. Audio and metadata still come from the running rehearsal.
 
 ## Sign in and operate the server
 
